@@ -15,6 +15,9 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+# Windows terminal: real ConPTY via pywinpty (optional, never force-installed —
+# on any platform without it the dashboard degrades to pipe-mode sessions)
+terminal = ["pywinpty>=2.0; sys_platform == 'win32'"]
 
 [project.scripts]
 aobh = "aobh.tools.cli:main"

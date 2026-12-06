@@ -50,8 +50,9 @@ agent (.opencode/agents/orchestrator.md) ──stdio MCP── aobh.tools.server
 | `docs/` | 01 system prompt · 02 tool index (generated) · 03 implementation notes · 04 architecture · bridge protocol · **IMPLEMENTATION.md** (runtime, sequences, OOB infra, Layer 12/13/14/15, veteran playbook) |
 | `examples/` | sample mission brief + **full Layer 6–12 mission template** + scope authorization file |
 | `scripts/` | gen_docs, ingest, smoke |
-| `aobh/dashboard/` | **Mission Control** — live HTTP dashboard projecting every agent subsystem's state (`state.py` snapshot, `page.py`, stdlib `server.py`) |
-| `tests/` | pytest suite (88 tests; the ported harnesses carry 163 in-suite checks) |
+| `aobh/dashboard/` | **Mission Control** — live HTTP dashboard of every agent subsystem + sidebar views (`state.py` snapshot, `page.py`, stdlib `server.py`) |
+| `aobh/terminal/` | **Interactive local terminal** — real PTY sessions (POSIX pty / pywinpty / pipe fallback), RFC 6455 WebSocket server, shell detection, security layer |
+| `tests/` | pytest suite (109 tests; the ported harnesses carry 163 in-suite checks) |
 
 ## Quickstart
 
@@ -104,10 +105,40 @@ daemon queue + kill switch, the 72-tool registry, and RAG/report counters. Sourc
 absent are listed as `degraded` per page load — the dashboard never invents state. Loopback-only
 by default (`--host` to change); approval decisions are accepted from loopback only.
 
+## Terminal + Agent Console (sidebar views)
+
+The sidebar (Dashboard · Autonomous Hunter · Recon · Findings · LLM Providers · Agent Console ·
+Terminal · Settings) adds two interactive tools on the same loopback server:
+
+- **Terminal** — a real terminal, not a simulation. xterm.js over a WebSocket to real PTY
+  sessions spawned from shells detected on THIS machine: Windows PowerShell 5, PowerShell 7
+  (`pwsh`), WSL bash (when a distro is installed) and cmd; `$SHELL`/bash/zsh/sh on POSIX.
+  Multiple tabs (one session each), shell selector, working-directory input (default: the
+  VigilTrace-AI repo root), New Terminal / Kill Process / Clear / Fullscreen, per-tab
+  connection status, reconnect-without-losing-the-shell, Ctrl+Shift+C/V copy-paste, and
+  resize that propagates to the PTY. Sessions are independent (`cd` persists per tab);
+  disconnecting keeps the shell alive; the 30-minute idle reaper and the 8-session cap
+  clean up after you. Windows: `pip install -e ".[terminal]"` adds pywinpty (real ConPTY,
+  colors + PSReadLine); without it sessions fall back to pipe mode (real commands, no
+  ANSI colors — the tab badge says which mode you are in).
+- **Agent Console** — the agent's own logs, live: a WebSocket push of `events.jsonl`,
+  `notifications.jsonl` and the daemon log, plus task status, findings counts and the
+  mission/daemon chips. Pause / Resume / Stop buttons drive the engine's EXISTING
+  lifecycle (`mission_control` pause/resume + the `DAEMON_STOP` kill switch) — the
+  console never invents new states, never exposes internal reasoning, and shows token
+  usage only if the engine ever reports it.
+
+Security posture for both: localhost-only bind, per-server token on every WebSocket
+upgrade (embedded only in pages the server itself renders), same-origin Origin checks
+(a malicious web page cannot drive your terminal), loopback-only control endpoints,
+credential-stripped child environments, secret-redacted server logs, session caps +
+idle reaping. The terminal is an operator utility — the agent receives NO terminal
+tools, so terminal integration cannot widen what the agent may touch or bypass scope.
+
 ## Tests
 
 ```bash
-make test                         # 88 pytest tests — orchestrator, atap, waf+captcha,
+make test                         # 109 pytest tests — orchestrator, atap, waf+captcha,
                                   #  daemon/novelty/veteran/rev suites, manifest↔registry↔FastMCP
                                   #  contract, cross-language bridge e2e (real Java server vs real
                                   #  Python client; auto-builds the jar when it is missing)

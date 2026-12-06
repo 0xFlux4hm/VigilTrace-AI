@@ -136,7 +136,9 @@ def test_kill_switch_and_approval_writeback(tmp_path):
     base = f"http://127.0.0.1:{httpd.server_address[1]}"
     try:
         with urllib.request.urlopen(base + "/healthz", timeout=5) as r:
-            assert json.load(r) == {"ok": True, "service": "aobh-dashboard"}
+            body = json.load(r)
+            assert body["ok"] is True and body["service"] == "aobh-dashboard"
+            assert body["terminal_sessions"] == 0
         with urllib.request.urlopen(base + "/state", timeout=10) as r:
             state = json.load(r)
         for key in SECTIONS:

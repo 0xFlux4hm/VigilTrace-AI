@@ -199,13 +199,22 @@ Doctrine: `skills/rev_method.md`; operator entry: `/rev`.
   the cross-language e2e.
 - Regenerate the tool index after manifest changes: `make docs` (72-tool surface).
 - Offline verification: `make smoke` (6 checks incl. authz gate refusal + manifest
-  surface) and `make test` (88 pytest tests incl. the Layer 11/12/13/14/15 suites, the
-  dashboard suite and the real-Java-bridge e2e).
+  surface) and `make test` (109 pytest tests incl. the Layer 11/12/13/14/15 suites,
+  the dashboard suite, the terminal suite and the real-Java-bridge e2e).
 - Live operations view: `make dashboard` → `http://127.0.0.1:8391` — Mission Control
   projects every engagement-dir state file + the bridge's `/health`; approval
   Approve/Deny writes `approvals.json` through MissionStore (loopback-only POST).
   `tests/test_dashboard.py` pins the snapshot contract: every subsystem section
   present, honest `degraded` list when files are missing, write-back lands in the
   engine's ledger.
+- Interactive terminal + Agent Console (sidebar): real PTY sessions over a hand-rolled
+  RFC 6455 WebSocket (stdlib-only — no web framework in this repo). POSIX uses pty +
+  `setsid --ctty` (NEVER a Python preexec_fn — forking a threaded process deadlocks
+  on held locks); Windows uses pywinpty when installed (`pip install -e ".[terminal]"`),
+  pipe-mode fallback otherwise. Sessions are capped (8), reaped after 30 min idle,
+  survive disconnects until killed, and run in a credential-stripped environment.
+  WebSocket upgrades require the per-server token + same-origin Origin; control
+  endpoints are loopback-only. Agent Console controls map to the engine's existing
+  lifecycle: pause/resume via `mission_control`, stop = mission pause + `DAEMON_STOP`.
 - Unattended runs: `make daemon` (or `daemon_start`), kill switch + preflight law
   in `DAEMON.md`.

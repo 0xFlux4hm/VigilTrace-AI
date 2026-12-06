@@ -7,12 +7,13 @@ standalone (no server) it falls back to an embedded sample snapshot labelled
 DEMO, so the layout stays reviewable without a running engine.
 """
 
-PAGE = """<!doctype html>
+PAGE_TEMPLATE = """<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AOBH — Mission Control</title>
+<script>var BOOT = __BOOTSTRAP__;</script>
 <style>
   :root{
     --bg:#0a0e14; --panel:#10161f; --panel2:#0d131b; --line:#1c2531;
@@ -114,10 +115,66 @@ PAGE = """<!doctype html>
     font-size:11px;color:var(--dim)}
   footer b{color:var(--txt)} footer code{font:10.5px var(--mono);color:var(--cyan)}
   .degraded{color:var(--warn);font:10.5px/1.6 var(--mono)}
+  /* ---- app shell: sidebar + views ---- */
+  .shell{display:flex;gap:14px;align-items:flex-start}
+  nav.side{flex:none;width:190px;position:sticky;top:14px;display:flex;flex-direction:column;gap:4px;
+    background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px}
+  nav.side .brand{font:700 13px/1 var(--mono);color:var(--cyan);letter-spacing:.6px;padding:2px 8px 10px}
+  nav.side button{display:flex;gap:8px;align-items:center;width:100%;text-align:left;background:none;
+    border:0;border-radius:8px;padding:8px 10px;font:600 12.5px/1 system-ui;color:var(--dim);cursor:pointer}
+  nav.side button:hover{background:var(--panel2);color:var(--txt)}
+  nav.side button.on{background:#122031;color:var(--cyan)}
+  nav.side button .dot{width:7px;height:7px;border-radius:50%;background:var(--line);flex:none}
+  nav.side button .dot.ok{background:var(--ok)} nav.side button .dot.bad{background:var(--bad)}
+  @media (max-width:900px){.shell{flex-wrap:wrap}nav.side{position:static;width:100%;flex-direction:row;flex-wrap:wrap}
+    nav.side .brand{width:100%} nav.side button{width:auto}
+    main{flex:1 1 100%;min-width:0}}
+  .view{display:none} .view.on{display:block}
+  /* ---- terminal view ---- */
+  .termbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:9px 12px;border-bottom:1px solid var(--line)}
+  .termbar label{font-size:11px;color:var(--dim)}
+  .termbar select,.termbar input{background:#0b111a;color:var(--txt);border:1px solid var(--line);
+    border-radius:7px;padding:6px 8px;font:12px var(--mono)}
+  .termbar input{min-width:220px}
+  #termTabs{display:flex;gap:6px;flex-wrap:wrap;padding:8px 12px 0}
+  .tab{display:flex;gap:7px;align-items:center;background:var(--panel2);border:1px solid var(--line);
+    border-radius:8px 8px 0 0;padding:7px 10px;font:600 11.5px var(--mono);color:var(--dim);cursor:pointer}
+  .tab.on{color:var(--cyan);border-color:var(--cyan);background:#0e1a28}
+  .tab .st{width:8px;height:8px;border-radius:50%;background:var(--warn)}
+  .tab .st.ok{background:var(--ok)} .tab .st.bad{background:var(--bad)}
+  .tab .x{color:var(--faint);cursor:pointer;padding:0 2px} .tab .x:hover{color:var(--bad)}
+  #termHost{background:#070b10;border:1px solid var(--line);border-top:0;border-radius:0 0 10px 10px;
+    padding:6px;min-height:420px}
+  #termHost .xterm{padding:4px}
+  section.fs{position:fixed;inset:0;z-index:99;border-radius:0;background:var(--bg)}
+  section.fs #termHost{border:0;height:calc(100vh - 46px)}
+  .termnote{font:11px/1.6 var(--mono);color:var(--faint);padding:6px 12px}
+  /* ---- agent console ---- */
+  .conbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line)}
+  .conbar input{background:#0b111a;color:var(--txt);border:1px solid var(--line);border-radius:7px;
+    padding:6px 8px;font:12px var(--mono);flex:1;min-width:160px}
+  #consoleFeed{max-height:420px}
+  /* ---- misc view bits ---- */
+  .vhead{margin:2px 0 0}
+  .wide .find{padding:11px 14px}
+  .settings .kv dd{overflow-wrap:anywhere}
 </style>
 </head>
 <body>
 <div class="wrap">
+  <div class="shell">
+  <nav class="side" id="sideNav">
+    <div class="brand">AOBH CONTROL</div>
+    <button data-view="dashboard" class="on"><span class="dot ok"></span>Dashboard</button>
+    <button data-view="hunter"><span class="dot" id="dotHunter"></span>Autonomous Hunter</button>
+    <button data-view="recon"><span class="dot"></span>Recon</button>
+    <button data-view="findings"><span class="dot" id="dotFindings"></span>Findings</button>
+    <button data-view="providers"><span class="dot"></span>LLM Providers</button>
+    <button data-view="console"><span class="dot" id="dotConsole"></span>Agent Console</button>
+    <button data-view="terminal"><span class="dot" id="dotTerminal"></span>Terminal</button>
+    <button data-view="settings"><span class="dot"></span>Settings</button>
+  </nav>
+  <main style="flex:1;min-width:0">
   <header>
     <h1>AOBH <b>Mission Control</b></h1>
     <span class="chip" id="chipMission">MISSION —</span>
@@ -131,6 +188,7 @@ PAGE = """<!doctype html>
     </div>
   </header>
 
+  <div class="view on" id="view-dashboard">
   <div class="grid">
     <div class="col">
       <section><h2>Mission <span class="src">mission.json</span></h2>
@@ -192,6 +250,139 @@ PAGE = """<!doctype html>
       </section>
     </div>
   </div>
+  </div><!-- /view-dashboard -->
+
+  <section class="view" id="view-hunter">
+    <div class="grid">
+      <div class="col">
+        <section><h2>Daemon <span class="src">daemon.json + DAEMON_STOP</span></h2>
+          <div class="bd"><dl class="kv" id="hunterDaemon"></dl></div>
+        </section>
+        <section><h2>Budget burn <span class="src">budgets ↔ counters</span></h2>
+          <div class="bd" id="hunterBudgets"></div>
+        </section>
+      </div>
+      <div class="col col-c">
+        <section><h2>Task queue <span class="src">tasks.json</span></h2>
+          <div class="bd tight" id="hunterTasks"></div>
+        </section>
+      </div>
+      <div class="col">
+        <section><h2>Approvals <span class="src">approvals.json</span></h2>
+          <div class="bd tight" id="hunterApprovals"></div>
+        </section>
+      </div>
+    </div>
+  </section>
+
+  <section class="view" id="view-recon">
+    <div class="grid">
+      <div class="col">
+        <section><h2>Coverage matrix <span class="src">coverage.json</span></h2>
+          <div class="bd" id="reconCoverage"></div>
+        </section>
+      </div>
+      <div class="col col-c">
+        <section><h2>Perimeter observations <span class="src">waf · captcha · tamper</span></h2>
+          <div class="bd"><dl class="kv" id="reconPerimeter"></dl></div>
+        </section>
+      </div>
+      <div class="col">
+        <section><h2>Memory notes <span class="src">memory.json</span></h2>
+          <div class="bd tight" id="reconMemory"></div>
+        </section>
+        <section><h2>OOB registry <span class="src">oob.json</span></h2>
+          <div class="bd tight" id="reconOob"></div>
+        </section>
+      </div>
+    </div>
+  </section>
+
+  <section class="view" id="view-findings">
+    <section><h2>All findings <span class="src">findings.json</span></h2>
+      <div id="findingsFull"></div>
+    </section>
+  </section>
+
+  <section class="view" id="view-providers">
+    <section><h2>LLM providers <span class="src">opencode.json · apiKey values stripped</span></h2>
+      <div class="bd"><dl class="kv settings" id="providersKv"></dl><div class="termnote" id="providersNote"></div></div>
+    </section>
+    <section><h2>Provider switch events <span class="src">engine logs</span></h2>
+      <div class="bd"><div class="termnote">The engine emits no provider-switch events (provider selection is
+        OpenCode configuration, not engine state). This panel lists whatever the engine actually logged —
+        nothing is synthesized.</div><ul class="feed" id="providerFeed"></ul></div>
+    </section>
+  </section>
+
+  <section class="view" id="view-console">
+    <section>
+      <div class="conbar">
+        <span class="chip" id="conMission">MISSION —</span>
+        <span class="chip off" id="conDaemon">DAEMON —</span>
+        <span class="chip off" id="conTasks">TASKS —</span>
+        <span class="chip off" id="conFindings">FINDINGS —</span>
+        <input id="conReason" placeholder="reason (optional) — e.g. pausing for the night" maxlength="200">
+        <button class="act" id="conPause">Pause</button>
+        <button id="conResume">Resume</button>
+        <button class="no" id="conStop">Stop</button>
+      </div>
+    </section>
+    <div class="grid">
+      <div class="col col-c">
+        <section><h2>Live engine feed <span class="src">WS /ws/agent · events / notifications / daemon_log</span></h2>
+          <ul class="feed" id="consoleFeed"></ul>
+        </section>
+      </div>
+      <div class="col">
+        <section><h2>Task status <span class="src">tasks.json</span></h2>
+          <div class="bd tight" id="conTasksList"></div>
+        </section>
+        <section><h2>Token usage <span class="src">engine-reported only</span></h2>
+          <div class="bd"><dl class="kv" id="conTokens"></dl>
+            <div class="termnote">Token usage is shown when (and only when) the engine records it; the current
+            engine does not report per-provider token spend, so this stays empty rather than guessed.</div></div>
+        </section>
+      </div>
+    </div>
+  </section>
+
+  <section class="view" id="view-terminal">
+    <section class="termsec" id="termSection">
+      <div class="termbar">
+        <label>shell</label><select id="shellSel"></select>
+        <label>working dir</label><input id="cwdInput" spellcheck="false">
+        <button class="act" id="btnNewTerm">New Terminal</button>
+        <button class="no" id="btnKillTerm">Kill Process</button>
+        <button id="btnClearTerm">Clear</button>
+        <button id="btnFullTerm">Fullscreen</button>
+        <span class="chip off" id="termStatus">no session</span>
+      </div>
+      <div id="termTabs"></div>
+      <div id="termHost"></div>
+      <div class="termnote" id="termHint"></div>
+    </section>
+  </section>
+
+  <section class="view" id="view-settings">
+    <div class="grid">
+      <div class="col">
+        <section><h2>Server &amp; security <span class="src">this process</span></h2>
+          <div class="bd settings"><dl class="kv" id="settingsKv"></dl></div>
+        </section>
+      </div>
+      <div class="col col-c">
+        <section><h2>Terminal limits <span class="src">aobh/terminal/security.py</span></h2>
+          <div class="bd"><dl class="kv" id="settingsLimits"></dl></div>
+        </section>
+      </div>
+      <div class="col">
+        <section><h2>Data quality <span class="src">snapshot degraded list</span></h2>
+          <div class="bd"><dl class="kv" id="settingsDegraded"></dl></div>
+        </section>
+      </div>
+    </div>
+  </section>
 
   <footer>
     <b>Bindings:</b> every panel reads the engagement-dir state the engine already maintains
@@ -204,6 +395,8 @@ PAGE = """<!doctype html>
     through <code>MissionStore.update_approval</code> — the same ledger the engine reads. Absent sources are
     listed per panel; nothing is invented. <span class="degraded" id="degraded"></span>
   </footer>
+  </main>
+  </div><!-- /shell -->
 </div>
 
 <script>
@@ -481,7 +674,323 @@ function poll(){
 }
 $("btnPause").addEventListener("click",function(){
   paused=!paused;$("btnPause").textContent=paused?"Resume":"Pause";});
+/* =================== views: router + extra page renderers =================== */
+var BOOT = window.BOOT || {shells:{}, limits:{}, engagement_dir:"(demo — no server)"};
+var curView = "dashboard";
+function initNav(){
+  var nav=$("sideNav");
+  nav.addEventListener("click", function(e){
+    var btn=e.target.closest("button[data-view]"); if(!btn) return;
+    curView=btn.getAttribute("data-view");
+    document.querySelectorAll("nav.side button").forEach(function(b){b.classList.toggle("on",b===btn);});
+    document.querySelectorAll(".view").forEach(function(v){v.classList.toggle("on", v.id==="view-"+curView);});
+    if(curView==="terminal") initTerminalView();
+    if(curView==="console") initConsoleView();
+    if(curView==="providers") renderProviders();
+    if(curView==="settings") renderSettings();
+    if(curView==="terminal") setTimeout(fitActive, 60);
+  });
+}
+function renderExtras(s){
+  // nav dots
+  var dotT=$("dotTerminal"); if(dotT) dotT.className="dot "+(Object.keys(TABS).some(function(k){return TABS[k].alive;})?"ok":"");
+  var dotF=$("dotFindings"); if(dotF) dotF.className="dot "+((s.findings||{}).total?"ok":"");
+  var dotC=$("dotConsole"); if(dotC) dotC.className="dot "+(consoleWsOpen?"ok":"");
+  var dotH=$("dotHunter"); if(dotH) dotH.className="dot "+((s.daemon||{}).pid?"ok":((s.daemon||{}).present?"warn":""));
+  // ---- hunter view ----
+  var hd=$("hunterDaemon"); if(hd){hd.innerHTML=""; var d=s.daemon||{};
+    [["State",d.pid?("running (pid "+d.pid+")"):(d.present?"idle":"no state file")],
+     ["Queue",d.queue!=null?d.queue+" target(s)":"—"],["Campaigns",d.campaigns!=null?d.campaigns:"—"],
+     ["Cycles today",d.today_cycles!=null?d.today_cycles:"—"],["Kill switch",d.kill_switch?"DAEMON_STOP present":"clear"]]
+    .forEach(function(r){hd.appendChild(el("dt",null,r[0]));var dd=el("dd",null,String(r[1]));if(r[0]!=="State")dd.className="mono";hd.appendChild(dd);});}
+  var hb=$("hunterBudgets"); if(hb){hb.innerHTML="";
+    ((s.budgets||[]).length?s.budgets:[{label:"no budgets configured",used:0,cap:0,pct:0,state:""}]).forEach(function(b){
+      var g=el("div","gauge");var row=el("div","row");row.appendChild(el("span",null,b.label));
+      row.appendChild(el("b",null,fmt(b.used)+" / "+fmt(b.cap)+(b.pct?" ("+b.pct+"%)":"")));
+      var bar=el("div","bar"),i=el("i");i.className=b.state==="ok"?"":(b.state||"");i.style.width=Math.min(100,b.pct||0)+"%";
+      bar.appendChild(i);g.appendChild(row);g.appendChild(bar);hb.appendChild(g);});}
+  var ht=$("hunterTasks"); if(ht){ht.innerHTML=""; var tasks=(s.tasks||{}).recent||[];
+    if(!tasks.length)ht.appendChild(el("div","empty","no tasks yet — task_next claims from tasks.json"));
+    tasks.forEach(function(t){var r=el("div","row2");r.style.fontFamily="system-ui";r.style.fontSize="12px";
+      r.appendChild(el("span","st "+String(t.status||"queued").toLowerCase(),t.status||"queued"));
+      r.appendChild(el("span","id",t.id||"—"));r.appendChild(el("span","main",t.title||""));
+      r.appendChild(el("span","ago",ago(t.updated_at)));ht.appendChild(r);});}
+  var ha=$("hunterApprovals"); if(ha){ha.innerHTML="";var a=s.approvals||{};
+    if(!(a.pending||[]).length)ha.appendChild(el("div","empty","no pending approvals"));
+    (a.pending||[]).concat(a.decided_recent||[]).forEach(function(p){var c=el("div","appr"+(p.status&&p.status!=="pending"?" done":""));
+      c.appendChild(el("div","what",p.title||p.id));
+      c.appendChild(el("div","why",(p.id||"")+" · "+(p.status||"pending")));
+      ha.appendChild(c);});}
+  // ---- recon view ----
+  var rc=$("reconCoverage"); if(rc){rc.innerHTML=""; var c=s.coverage||{};
+    [["Endpoints",c.endpoints],["Classes",c.classes],["Matrix hosts",c.matrix_keys],["Memory notes",(s.memory||{}).total]]
+    .forEach(function(r){var row=el("div","cov");row.appendChild(el("span","h",r[0]));
+      var bar=el("div","bar"),i=el("i");i.style.width=Math.min(100,(Number(r[1])||0)/2)+"%";bar.appendChild(i);
+      row.appendChild(bar);row.appendChild(el("span","p",fmt(r[1])));rc.appendChild(row);});}
+  var rp=$("reconPerimeter"); if(rp){rp.innerHTML="";
+    function keys(doc){if(!doc||!doc.present)return "absent";var k=doc.keys||{};
+      return Object.keys(k).slice(0,3).map(function(x){return x+"="+(typeof k[x]==="object"?JSON.stringify(k[x]).slice(0,44):k[x]);}).join(", ")||"present";}
+    [["WAF",keys(s.waf)],["CAPTCHA",keys(s.captcha)],["Tamper",keys(s.tamper)]].forEach(function(r){
+      rp.appendChild(el("dt",null,r[0]));var dd=el("dd",null,String(r[1]));dd.className="mono";rp.appendChild(dd);});}
+  var rm=$("reconMemory"); if(rm){rm.innerHTML="";var mem=(s.memory||{}).recent||[];
+    if(!mem.length)rm.appendChild(el("div","empty","no memory notes"));
+    mem.forEach(function(m){var r=el("div","row2");r.appendChild(el("span","main",m.text||""));rm.appendChild(r);});}
+  var ro=$("reconOob"); if(ro){ro.innerHTML="";var o=s.oob||{};
+    ro.appendChild(el("div","empty",(o.payloads||0)+" payloads · "+(o.interactions||0)+" interactions"));}
+  // ---- findings page ----
+  var ff=$("findingsFull"); if(ff){ff.innerHTML="";var f=s.findings||{};
+    if(!(f.recent||[]).length)ff.appendChild(el("div","empty","no findings yet"));
+    (f.recent||[]).forEach(function(x){var row=el("div","find");
+      row.appendChild(el("span","sev "+String(x.severity||"unrated").toLowerCase(),x.severity||"unrated"));
+      var body=el("div","body");body.appendChild(el("div","title",(x.id?x.id+" · ":"")+(x.title||"(untitled)")));
+      if(x.target||x.endpoint||x.url)body.appendChild(el("div","where",String(x.target||x.endpoint||x.url)));
+      body.appendChild(el("div","meta",[x.status,x.created_at?("raised "+ago(x.created_at)+" ago"):""].filter(Boolean).join(" · ")||"—"));
+      row.appendChild(body);ff.appendChild(row);});
+    var sev=f.by_severity||{},sum=Object.keys(sev).map(function(k){return k+":"+sev[k];}).join(" · ");
+    var head=el("div","termnote",sum?("by severity — "+sum):"");ff.appendChild(head);}
+  // ---- settings view ----
+  var sk=$("settingsKv"); if(sk && sk.childElementCount===0){
+    [["Engagement dir",BOOT.engagement_dir||"—"],["Bind","127.0.0.1 by default; --host override is explicit"],
+     ["WebSocket auth","per-server token + same-origin Origin check"],
+     ["Control endpoints","loopback-only POST/DELETE"],
+     ["Child env","credential-looking variables stripped before spawn"],
+     ["Server logs","redacted (known secret values + credential patterns)"]].forEach(function(r){
+      sk.appendChild(el("dt",null,r[0]));var dd=el("dd",null,String(r[1]));sk.appendChild(dd);});}
+  var sl=$("settingsLimits"); if(sl && sl.childElementCount===0){
+    var L=BOOT.limits||{};
+    [["Max live sessions",L.max_sessions||8],["Idle timeout",((L.idle_timeout_s||1800)/60)+" min (reaper)"],
+     ["Replay buffer","200 KB scrollback on reconnect"],["Input chunk cap","4 KB per write"],
+     ["Frame cap","1 MB"]].forEach(function(r){sl.appendChild(el("dt",null,r[0]));
+      var dd=el("dd",null,String(r[1]));dd.className="mono";sl.appendChild(dd);});}
+  var sd=$("settingsDegraded"); if(sd){sd.innerHTML="";
+    var dg=(s.degraded||[]);
+    sd.appendChild(el("dd",null,dg.length?("absent sources: "+dg.join(" · ")):"none — every source readable"));}
+}
+function renderProviders(){
+  var kv=$("providersKv"), note=$("providersNote"), feed=$("providerFeed");
+  if(!kv) return; kv.innerHTML=""; note.textContent="loading…";
+  if(isDemo){note.textContent="DEMO mode — no server: provider config is read by the dashboard server (GET /api/providers)";return;}
+  fetch("/api/providers",{cache:"no-store"}).then(function(r){return r.json();}).then(function(p){
+    kv.innerHTML="";note.textContent=p.note||"";
+    if(!p.present)return;
+    [["Default model",p.model||"—"],["Default agent",p.default_agent||"—"]].forEach(function(r){
+      kv.appendChild(el("dt",null,r[0]));var dd=el("dd",null,String(r[1]));dd.className="mono";kv.appendChild(dd);});
+    Object.keys(p.providers||{}).forEach(function(pid){var v=p.providers[pid];
+      kv.appendChild(el("dt",null,pid));
+      var dd=el("dd",null,(v.name||pid)+" · env: "+((v.env||[]).join(",")||"—")+" · models: "+((v.models||[]).join(",")||"—")+" · "+(v.package||""));
+      dd.className="mono";kv.appendChild(dd);});
+    if(feed){feed.innerHTML="";(lastState&&(lastState.events&&lastState.events.feed)||[]).forEach(function(e){
+      var li=el("li");li.innerHTML='<span class="t">'+esc((e.created_at||"").slice(11,19))+'</span> '+esc(e.text||e.note||e.title||"");feed.appendChild(li);});}
+  }).catch(function(){note.textContent="failed to load /api/providers";});
+}
+function renderSettings(){ /* rendered in renderExtras; kept for explicit nav hook */ }
+
+/* =================== Agent Console =================== */
+var consoleWs=null, consoleWsOpen=false, consoleReady=false;
+function initConsoleView(){
+  if(consoleReady) return; consoleReady=true;
+  $("conPause").addEventListener("click",function(){agentControlAction("pause");});
+  $("conResume").addEventListener("click",function(){agentControlAction("resume");});
+  $("conStop").addEventListener("click",function(){agentControlAction("stop");});
+  consoleConnect();
+}
+function consoleConnect(){
+  if(isDemo){setChip($("conMission"),"MISSION demo","warn");return;}
+  try{ consoleWs=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/ws/agent?token="+encodeURIComponent(BOOT.token||"")); }
+  catch(e){return;}
+  consoleWs.onopen=function(){consoleWsOpen=true;};
+  consoleWs.onclose=function(){consoleWsOpen=false;
+    if(curView==="console")setTimeout(consoleConnect,5000);};
+  consoleWs.onmessage=function(ev){
+    try{var m=JSON.parse(ev.data);}catch(e){return;}
+    var rec=m.record||{};
+    var li=el("li");
+    var kind=(rec.kind||"event").toLowerCase();
+    var cls=kind.indexOf("notif")===0?"warn":(kind.indexOf("daemon")===0?"vi":"cy");
+    var r=rec.record||{};
+    li.innerHTML='<span class="t">'+esc((r.created_at||"").slice(11,19))+'</span> <span class="'+cls+'">'+
+      esc(kind.toUpperCase())+'</span> <b>'+esc(r.id||"")+'</b> '+
+      esc(r.text||r.subject||r.note||r.title||r.detail||JSON.stringify(Object.keys(r)));
+    var host=$("consoleFeed"); host.insertBefore(li,host.firstChild);
+    while(host.childElementCount>300)host.removeChild(host.lastChild);
+  };
+}
+function agentControlAction(action){
+  if(isDemo){setChip($("conMission"),"MISSION demo — control disabled","warn");return;}
+  var reason=($("conReason").value||"").slice(0,200);
+  [ $("conPause"),$("conResume"),$("conStop") ].forEach(function(b){b.disabled=true;});
+  fetch("/api/agent/control",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({action:action,reason:reason})})
+    .then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j,s:r.status};});})
+    .then(function(res){
+      [ $("conPause"),$("conResume"),$("conStop") ].forEach(function(b){b.disabled=false;});
+      var chip=$("conMission");
+      if(res.ok&&res.j.ok){setChip(chip,"CONTROL "+action+" ✓ "+(res.j.status||""),"ok");}
+      else{setChip(chip,"CONTROL "+action+" ✗ "+((res.j&&res.j.error)||"HTTP "+res.s),"bad");}
+      poll();
+    })
+    .catch(function(e){[ $("conPause"),$("conResume"),$("conStop") ].forEach(function(b){b.disabled=false;});
+      setChip($("conMission"),"CONTROL failed: "+e,"bad");});
+}
+function setChip(elm,text,cls){if(!elm)return;elm.textContent=text;elm.className="chip "+(cls||"");}
+function renderConsoleChips(s){
+  var m=s.mission||{}; setChip($("conMission"),"MISSION "+(m.mission_id||"—")+" · "+(m.status||"absent"), m.present?(m.status==="active"?"ok":"warn"):"off");
+  var d=s.daemon||{}; setChip($("conDaemon"),"DAEMON "+(d.pid?("PID "+d.pid):"idle")+(d.kill_switch?" · KILL":" "), d.pid?"ok":(d.kill_switch?"bad":"off"));
+  var t=(s.tasks||{}).counts||{}; setChip($("conTasks"),"TASKS "+Object.keys(t).map(function(k){return k+":"+t[k];}).join(", "), "cy");
+  var f=(s.findings||{}).by_severity||{}; setChip($("conFindings"),"FINDINGS "+Object.keys(f).map(function(k){return k+":"+f[k];}).join(", "), "cy");
+  var ct=$("conTasksList"); if(ct){ct.innerHTML="";((s.tasks||{}).recent||[]).forEach(function(x){
+    var r=el("div","row2");r.style.fontFamily="system-ui";r.style.fontSize="12px";
+    r.appendChild(el("span","st "+String(x.status||"queued").toLowerCase(),x.status||"queued"));
+    r.appendChild(el("span","main",x.title||""));ct.appendChild(r);});}
+}
+
+/* =================== Terminal =================== */
+var TABS={}, activeSid=null, xtermReady=false, termInit=false;
+var XTCDN="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/";
+var FITCDN="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/lib/";
+function initTerminalView(){
+  if(termInit) return; termInit=true;
+  var sel=$("shellSel"); sel.innerHTML="";
+  var shells=BOOT.shells||{}, def=BOOT.default_shell;
+  var ids=Object.keys(shells);
+  if(!ids.length) sel.appendChild(new Option("no shells detected",""));
+  ids.forEach(function(id){sel.appendChild(new Option((shells[id].name||id)+" — "+(shells[id].kind||""),id));});
+  if(def&&shells[def])sel.value=def;
+  $("cwdInput").placeholder="default: VigilTrace-AI repo root";
+  $("btnNewTerm").addEventListener("click",newTerminal);
+  $("btnKillTerm").addEventListener("click",killActive);
+  $("btnClearTerm").addEventListener("click",function(){var t=TABS[activeSid];if(t)t.term.clear();});
+  $("btnFullTerm").addEventListener("click",function(){
+    var sec=$("termSection");sec.classList.toggle("fs");setTimeout(fitActive,80);});
+  loadXterm(function(){xtermReady=true;termHint();});
+  termHint();
+}
+function termHint(){
+  var L=BOOT.limits||{};
+  $("termHint").innerHTML="shells: "+esc(Object.keys(BOOT.shells||{}).join(", ")||"—")+
+    " · caps: "+esc(String(L.max_sessions||8))+" live / "+esc(String((L.idle_timeout_s||1800)/60))+"min idle reaper"+
+    " · copy: Ctrl+Shift+C · paste: Ctrl+Shift+V · disconnect keeps the shell running (Kill Process ends it)"+
+    (xtermReady?"":" · xterm.js loading from CDN — without network the terminal cannot render (sessions still work via the REST API)");
+}
+function loadXterm(cb){
+  if(window.Terminal&&window.FitAddon){cb();return;}
+  var css=document.createElement("link");css.rel="stylesheet";
+  css.href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.min.css";document.head.appendChild(css);
+  var s=document.createElement("script");s.src=XTCDN+"xterm.min.js";
+  s.onload=function(){var f=document.createElement("script");f.src=FITCDN+"addon-fit.min.js";
+    f.onload=cb;f.onerror=cb;document.head.appendChild(f);};
+  s.onerror=cb;document.head.appendChild(s);
+}
+function newTerminal(){
+  if(isDemo){setChip($("termStatus"),"DEMO — no server","warn");return;}
+  if(!xtermReady){setChip($("termStatus"),"xterm.js still loading…","warn");return;}
+  var shellId=$("shellSel").value; if(!shellId){setChip($("termStatus"),"no shell detected","bad");return;}
+  var cwd=($("cwdInput").value||"").trim();
+  setChip($("termStatus"),"creating…","warn");
+  fetch("/api/terminal",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({shell_id:shellId,cwd:cwd,cols:100,rows:30})})
+    .then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j};});})
+    .then(function(res){
+      if(!res.ok||!res.j.ok){setChip($("termStatus"),"create failed: "+((res.j&&res.j.error)||"HTTP"),"bad");return;}
+      makeTab(res.j.session.id, res.j.session);
+    })
+    .catch(function(e){setChip($("termStatus"),"network error: "+e,"bad");});
+}
+function makeTab(sid, meta){
+  if(TABS[sid]){activateTab(sid);return;}
+  var host=document.createElement("div");host.style.minHeight="380px";
+  var term=new window.Terminal({cursorBlink:true,fontSize:14,family:"ui-monospace,Consolas,monospace",
+    scrollback:5000,theme:{background:"#070b10",foreground:"#d5dde8",cursor:"#38bdf8",
+    selectionBackground:"#1c3a52"}});
+  var fit=new window.FitAddon.FitAddon();term.loadAddon(fit);
+  term.open(host);fit.fit();
+  var tab=TABS[sid]={sid:sid,term:term,fit:fit,host:host,ws:null,alive:true,mode:(meta&&meta.mode)||"",shell:(meta&&meta.shell_name)||""};
+  var bar=document.createElement("div");bar.className="tab";bar.setAttribute("data-sid",sid);
+  bar.innerHTML='<span class="st"></span><span>'+esc(sid+" · "+tab.shell)+'</span><span class="x" title="close view">✕</span>';
+  bar.addEventListener("click",function(e){
+    if(e.target.classList.contains("x")){closeTabView(sid);return;}
+    activateTab(sid);});
+  $("termTabs").appendChild(bar);
+  term.onData(function(d){if(tab.ws&&tab.ws.readyState===1)tab.ws.send(JSON.stringify({type:"input",data:d}));});
+  term.attachCustomKeyEventHandler(function(ev){
+    if(ev.type==="keydown"&&ev.ctrlKey&&ev.shiftKey&&(ev.key==="C"||ev.key==="c")){
+      var selTxt=term.getSelection();if(selTxt){navigator.clipboard&&navigator.clipboard.writeText(selTxt);}
+      return false;}
+    if(ev.type==="keydown"&&ev.ctrlKey&&ev.shiftKey&&(ev.key==="V"||ev.key==="v")){
+      navigator.clipboard&&navigator.clipboard.readText().then(function(t){
+        if(t&&tab.ws&&tab.ws.readyState===1)tab.ws.send(JSON.stringify({type:"input",data:t}));});
+      return false;}
+    return true;});
+  connectTab(tab);
+  activateTab(sid);
+}
+function connectTab(tab){
+  var proto=(location.protocol==="https:"?"wss://":"ws://");
+  var ws=new WebSocket(proto+location.host+"/ws/terminal/"+tab.sid+"?token="+encodeURIComponent(BOOT.token||""));
+  tab.ws=ws;
+  ws.onopen=function(){tab.alive=true;paintTabs();};
+  ws.onmessage=function(ev){
+    var m;try{m=JSON.parse(ev.data);}catch(e){return;}
+    if(m.type==="output")tab.term.write(m.data);
+    else if(m.type==="replay"){tab.term.write("\\x1b[2K\\r");tab.term.write(m.data);}
+    else if(m.type==="exit"){tab.alive=false;paintTabs();}
+    else if(m.type==="hello"){tab.mode=m.session&&m.session.mode||"";termHint();paintTabs();}
+  };
+  ws.onclose=function(){tab.ws=null;paintTabs();};
+}
+function activateTab(sid){
+  activeSid=sid;
+  var host=$("termHost");host.innerHTML="";
+  var tab=TABS[sid];
+  if(tab){host.appendChild(tab.host);tab.term.focus();setTimeout(fitActive,50);
+    if(!tab.ws)connectTab(tab);}
+  paintTabs();
+}
+function fitActive(){
+  var tab=TABS[activeSid];if(!tab||!xtermReady)return;
+  try{tab.fit.fit();
+    if(tab.ws&&tab.ws.readyState===1)
+      tab.ws.send(JSON.stringify({type:"resize",cols:tab.term.cols,rows:tab.term.rows}));}catch(e){}
+}
+function paintTabs(){
+  document.querySelectorAll(".tab").forEach(function(bar){
+    var sid=bar.getAttribute("data-sid"),tab=TABS[sid];
+    bar.classList.toggle("on",sid===activeSid);
+    var st=bar.querySelector(".st");
+    st.className="st "+(tab&&tab.ws?"ok":(tab&&tab.alive?"":"bad"));
+  });
+  var tab=TABS[activeSid];
+  if(tab){var stTxt=tab.ws?"● CONNECTED":(tab.alive?"○ shell alive — reconnecting on click":"✕ shell exited ("+(tab.mode||"")+")");
+    setChip($("termStatus"),stTxt+" · "+tab.sid+" · "+tab.shell,tab.ws?"ok":(tab.alive?"warn":"bad"));}
+  else setChip($("termStatus"),"no session","off");
+}
+function closeTabView(sid){
+  var tab=TABS[sid];if(!tab)return;
+  if(tab.ws)tab.ws.close();
+  tab.term.dispose();tab.host.remove();
+  delete TABS[sid];
+  var bar=document.querySelector('.tab[data-sid="'+sid+'"]');if(bar)bar.remove();
+  var rest=Object.keys(TABS);
+  if(activeSid===sid)activateTab(rest.length?rest[rest.length-1]:null);
+  else paintTabs();
+}
+function killActive(){
+  var sid=activeSid;
+  if(!sid){setChip($("termStatus"),"no active session","off");return;}
+  if(isDemo)return;
+  fetch("/api/terminal/"+sid,{method:"DELETE"}).then(function(r){return r.json();}).then(function(j){
+    if(j.ok){var tab=TABS[sid];if(tab)tab.alive=false;closeTabView(sid);}
+    else setChip($("termStatus"),"kill failed: "+(j.error||"?"),"bad");
+  }).catch(function(e){setChip($("termStatus"),"kill failed: "+e,"bad");});
+}
+window.addEventListener("resize",function(){setTimeout(fitActive,120);});
+
+var _render=render;
+render=function(s,first){_render(s,first);renderExtras(s);renderConsoleChips(s);};
 poll(); spark(); setInterval(function(){ if(paused) return; spark(); poll(); },2000);
+initNav();
+initTerminalView();
+initConsoleView();
 })();
 </script>
 </body>
