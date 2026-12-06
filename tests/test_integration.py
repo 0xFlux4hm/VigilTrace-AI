@@ -16,7 +16,9 @@ Topology (all localhost, nothing leaves the JVM):
                     error "scripted_tool_error". The scope registry starts empty, so the Python side
                     drives add_to_scope itself and the out_of_scope refusal can be observed first.
 
-Skipped unless the built jar and a java binary exist, so the suite stays hermetic everywhere else.
+The jar is built on demand: when it is missing but a JDK is available, the fixture runs
+`python3 extension/build.py` (cached, seconds) so a plain `make test` always exercises the
+seam. The suite skips only when no usable java binary or build exists at all.
 
 Entry point note: the packaged jar's Main-Class is dev.agent.burp.standalone.StandaloneDemo, which now
 delegates --serve to ServeMode (a few glue lines); `java -cp extension/build/classes
@@ -39,9 +41,30 @@ sys.path.insert(0, str(PKG))                      # parity with the other suites
 JAR = PKG / "extension" / "build" / "burp-agent-bridge.jar"
 JAVA = shutil.which("java") or "/usr/bin/java"
 
+
+def _build_jar() -> str | None:
+    """Build the extension jar (cached); returns the reason it could not be built, or None."""
+    if JAR.exists():
+        return None
+    build = shutil.which("python3") or sys.executable
+    if not Path(JAVA).exists():
+        return f"no java binary — install a JDK (build would produce {JAR})"
+    try:
+        proc = subprocess.run([build, str(PKG / "extension" / "build.py")],
+                              capture_output=True, text=True, timeout=600, cwd=PKG)
+    except subprocess.TimeoutExpired:
+        return "extension build timed out after 600 s"
+    if not JAR.exists():
+        tail = (proc.stdout + "\n" + proc.stderr).strip().splitlines()[-6:]
+        return "extension build produced no jar:\n" + "\n".join(tail)
+    return None
+
+
+_BUILD_PROBLEM = _build_jar()
+
 pytestmark = pytest.mark.skipif(
-    not JAR.exists() or not Path(JAVA).exists(),
-    reason=f"integration needs a java binary and {JAR} — build with: python3 extension/build.py")
+    _BUILD_PROBLEM is not None,
+    reason="bridge e2e skipped: " + (_BUILD_PROBLEM or ""))
 
 MARKER = "AOBH-SCRIPTED-MARKER"                   # ServeMode.MARKER, asserted in every scripted body
 SCRIPTED_ERROR = "scripted_tool_error"            # ServeMode.SCRIPTED_ERROR

@@ -56,12 +56,12 @@ agent (.opencode/agents/orchestrator.md) ──stdio MCP── aobh.tools.server
 
 ```bash
 make install                      # pip install -e ".[dev]"
-make build-extension              # JDK17: python3 extension/build.py --test  → 69/70-check self-test in 4 modes
+make build-extension              # JDK17: python3 extension/build.py --test  → 76-check self-test in 3 modes
 make docs && make ingest          # regenerate docs/02-tools.md, rebuild the RAG index
 make smoke                        # offline end-to-end smoke (no Burp needed)
 ```
-1. **Load the jar in Burp**: Extensions → add `extension/build/burp-agent-bridge.jar` → *AI Agent Bridge* tab → **Generate token** (≥16 chars) → **Apply and restart bridge**. Without a token the bridge stays off.
-2. **Configure the environment** (`cp .env.example .env`): `BURP_BRIDGE_URL`, `BURP_BRIDGE_TOKEN`, `ATAP_ENGAGEMENT_DIR`, budgets, optional solver-service key (unset = human strategies only).
+1. **Load the jar in Burp**: Extensions → add `extension/build/burp-agent-bridge.jar` → *AI Agent Bridge* tab → **Generate token** (≥16 chars) → **Apply and restart bridge**. Without a token the bridge stays off. The tab answers "is it working?" on its own: a color-coded RUNNING/NOT RUNNING state, **Copy setup commands** (the exact `BURP_BRIDGE_URL`/`BURP_BRIDGE_TOKEN` lines for the next step), a **Test connection** button that probes `GET /health` with the active token, and a live tail of the last 10 bridge requests.
+2. **Configure the environment** (`cp .env.example .env`, or paste what **Copy setup commands** gave you): `BURP_BRIDGE_URL`, `BURP_BRIDGE_TOKEN`, `ATAP_ENGAGEMENT_DIR`, budgets, optional solver-service key (unset = human strategies only).
 3. **Run the server**:
    ```bash
    aobh serve                       # stdio MCP; register as "aobh" in your MCP client
@@ -93,7 +93,8 @@ make smoke                        # offline end-to-end smoke (no Burp needed)
 ```bash
 make test                         # 84 pytest tests — orchestrator, atap, waf+captcha,
                                   #  daemon/novelty/veteran/rev suites, manifest↔registry↔FastMCP
-                                  #  contract, cross-language bridge e2e (real Java server vs real Python client)
+                                  #  contract, cross-language bridge e2e (real Java server vs real
+                                  #  Python client; auto-builds the jar when it is missing)
 python3 extension/build.py --test # extension self-test, 4 modes, no Burp needed
 java -jar extension/build/burp-agent-bridge.jar --serve --port 8799 --token <16+ chars>
                                   # run the bridge outside Burp (fake gateway) for the e2e/dev loop

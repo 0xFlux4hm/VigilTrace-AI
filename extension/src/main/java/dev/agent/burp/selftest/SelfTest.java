@@ -591,6 +591,11 @@ public final class SelfTest {
             public String newToken() {
                 return "generated-token-0123456789abcd";
             }
+
+            @Override
+            public String healthCheck() {
+                return "ok — HTTP 200 in 1 ms, instance br-selftest.";
+            }
         });
         check("settings tab: builds without a display", panel.component() != null, "");
         panel.setFields("tok", "127.0.0.1", "8787", "2");
@@ -598,16 +603,42 @@ public final class SelfTest {
         check("settings tab: Apply hands the four fields to the extension", "tok|127.0.0.1|8787|2".equals(applied[0]), String.valueOf(applied[0]));
         panel.clickGenerate();
         check("settings tab: Generate fills the token field", "generated-token-0123456789abcd".equals(panel.tokenText()), panel.tokenText());
+        check("settings tab: Generate points at Apply",
+                panel.tokenNoteText().contains("Apply"), panel.tokenNoteText());
         problem[0] = "Port must be 1..65535, got 0.";
         panel.setFields("tok", "127.0.0.1", "0", "2");
         panel.clickApply();
         check("settings tab: a refused apply shows the problem", panel.statusText().contains("65535"), panel.statusText());
         panel.running("http://127.0.0.1:8787", 17, "br-20260101T000000-00000000", true);
+        check("settings tab: the running state is green-labeled",
+                "RUNNING".equals(panel.stateText()), panel.stateText());
         check("settings tab: the running status names the URI and the MCP variables",
                 panel.statusText().contains("http://127.0.0.1:8787") && panel.statusText().contains("BURP_BRIDGE_TOKEN"), panel.statusText());
+        panel.setFields("generated-token-0123456789abcd", "127.0.0.1", "8787", "2");
+        panel.clickCopy();
+        check("settings tab: Copy setup shows both environment lines",
+                panel.statusText().contains("export BURP_BRIDGE_URL=http://127.0.0.1:8787")
+                        && panel.statusText().contains("export BURP_BRIDGE_TOKEN=generated-token-0123456789abcd"),
+                panel.statusText());
+        panel.clickHealth();
+        check("settings tab: Test connection surfaces the health answer",
+                panel.statusText().contains("health check: ok") && panel.statusText().contains("br-selftest"),
+                panel.statusText());
         panel.running("http://10.0.0.5:8787", 17, "br-x", false);
+        check("settings tab: a non-loopback bind warns in the status",
+                panel.statusText().contains("WARNING"), panel.statusText());
         panel.stopped("No token is configured.");
-        check("settings tab: a stopped bridge shows the reason", panel.statusText().startsWith("No token is configured."), panel.statusText());
+        check("settings tab: a stopped bridge shows the reason and the red state",
+                panel.statusText().startsWith("No token is configured.") && "NOT RUNNING".equals(panel.stateText()),
+                panel.statusText() + " / " + panel.stateText());
+        for (int i = 1; i <= 12; i++) {
+            panel.logActivity("POST /tools/send_http_request -> 200 (" + i + " ms)");
+        }
+        String tail = panel.activityTail();
+        check("settings tab: the activity tail keeps the newest ten lines",
+                tail.contains("(12 ms)") && tail.contains("(3 ms)") && !tail.contains("(2 ms)")
+                        && tail.trim().endsWith("POST /tools/send_http_request -> 200 (12 ms)"),
+                tail);
     }
 
     // ------------------------------------------------------------------ helpers

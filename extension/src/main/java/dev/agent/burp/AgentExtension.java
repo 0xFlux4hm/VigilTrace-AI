@@ -1,6 +1,10 @@
 package dev.agent.burp;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 
 import burp.api.montoya.BurpExtension;
 import burp.api.montoya.MontoyaApi;
@@ -23,6 +27,7 @@ public final class AgentExtension implements BurpExtension {
     private MontoyaApi api;
     private SettingsPanel panel;
     private BridgeServer server;
+    private String activeToken;
     private Registration unloadingRegistration;
 
     @Override
@@ -38,6 +43,11 @@ public final class AgentExtension implements BurpExtension {
             @Override
             public String newToken() {
                 return BridgeConfig.generateToken();
+            }
+
+            @Override
+            public String healthCheck() {
+                return healthCheck();
             }
         });
         try {
@@ -88,8 +98,12 @@ public final class AgentExtension implements BurpExtension {
             ToolRegistry registry = ToolRegistry.create(gateway, counters, rate,
                     new MontoyaGateway.PersistedStore(api.persistence().extensionData()), Tools.all());
             BridgeServer started = BridgeServer.start(registry, config.bindAddress, config.port, config.token,
-                    line -> api.logging().logToOutput("[agent-bridge] " + line));
+                    line -> {
+                        api.logging().logToOutput("[agent-bridge] " + line);
+                        panel.logActivity(line.replaceFirst("^bridge: ", ""));
+                    });
             server = started;
+            activeToken = config.token;
             api.logging().logToOutput("[agent-bridge] v" + registry.version() + " listening on " + started.uri() + " — "
                     + registry.toolCount() + " tools, instance " + counters.instance() + ", " + config.describe());
             api.logging().raiseInfoEvent(ToolRegistry.EXTENSION_NAME + " is listening on " + started.uri()
@@ -137,11 +151,54 @@ public final class AgentExtension implements BurpExtension {
         if (server != null) {
             BridgeServer running = server;
             server = null;
+            activeToken = null;
             try {
                 running.stop();
             } catch (RuntimeException e) {
                 api.logging().logToError("[agent-bridge] error while stopping the bridge", e);
             }
         }
+    }
+
+    /** The tab's "Test connection" button: a real GET /health through the loopback socket with the active
+     *  token. Proves socket, token and routing in one step; never throws. */
+    private String healthCheck() {
+        BridgeServer running = server;
+        if (running == null) {
+            return "not running — nothing is listening; press 'Apply and restart bridge' first.";
+        }
+        String token = activeToken;
+        if (token == null || token.isBlank()) {
+            return "no token available to test with.";
+        }
+        long startedAt = System.nanoTime();
+        try {
+            HttpURLConnection connection = (HttpURLConnection) new URL(running.uri() + "/health").openConnection();
+            connection.setRequestProperty("Authorization", "Bearer " + token);
+            connection.setConnectTimeout(3000);
+            connection.setReadTimeout(3000);
+            int status = connection.getResponseCode();
+            long ms = (System.nanoTime() - startedAt) / 1_000_000;
+            String body;
+            try (InputStream in = status < 400 ? connection.getInputStream() : connection.getErrorStream()) {
+                body = in == null ? "" : new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            }
+            if (status != 200) {
+                return "failed — HTTP " + status + " in " + ms + " ms: " + oneLine(body);
+            }
+            java.util.regex.Matcher instance = java.util.regex.Pattern
+                    .compile("\"instance\"\\s*:\\s*\"([^\"]+)\"").matcher(body);
+            return "ok — HTTP 200 in " + ms + " ms"
+                    + (instance.find() ? ", instance " + instance.group(1) : "")
+                    + ". Socket, token and routing all work; point the MCP server at this URI.";
+        } catch (IOException e) {
+            return "failed — " + e.getClass().getSimpleName() + ": " + e.getMessage()
+                    + ". Did the bridge stop, or did the port get taken?";
+        }
+    }
+
+    private static String oneLine(String text) {
+        String flat = text.replaceAll("\\s+", " ").trim();
+        return flat.length() > 120 ? flat.substring(0, 117) + "…" : flat;
     }
 }

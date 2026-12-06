@@ -192,11 +192,14 @@ Doctrine: `skills/rev_method.md`; operator entry: `/rev`.
 
 ## 9. Operating notes
 
-- Run the agent side: `pip install -e ".[dev]"`, load the extension jar in Burp,
-  `cp .env.example .env`, then `opencode` in the repo root (the `aobh` MCP server
-  auto-starts via `opencode.json`).
+- Run the agent side: `pip install -e ".[dev]"`, build the extension jar (`make build-extension`)
+  and load it in Burp, `cp .env.example .env`, then `opencode` in the repo root (the `aobh` MCP
+  server auto-starts via `opencode.json`). The bridge tab shows the color-coded state, the copyable
+  setup commands, a health self-test and the request tail; `make test` builds the jar on demand for
+  the cross-language e2e.
 - Regenerate the tool index after manifest changes: `make docs` (72-tool surface).
 - Offline verification: `make smoke` (6 checks incl. authz gate refusal + manifest
-  surface) and `make test` (84 pytest tests incl. the Layer 11/12/13/14/15 suites).
+  surface) and `make test` (84 pytest tests incl. the Layer 11/12/13/14/15 suites and the
+  real-Java-bridge e2e).
 - Unattended runs: `make daemon` (or `daemon_start`), kill switch + preflight law
   in `DAEMON.md`.
