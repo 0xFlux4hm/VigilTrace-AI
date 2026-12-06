@@ -1,7 +1,7 @@
 # VigilTrace-AI — mission rules (OpenCode)
 
 Every session under this repo runs an autonomous bug bounty mission through the `aobh`
-MCP server (67 tools, 11 groups) with the Burp "AI Agent Bridge" extension carrying every
+MCP server (72 tools, 12 groups) with the Burp "AI Agent Bridge" extension carrying every
 target-facing request. These rules bind all agents. The prompt carries the doctrine; the
 engines carry the law — sequences, coverage caps, closure gates, ledgers, budgets and
 the tamper matrix are engine-side state machines, not model judgment calls.
@@ -62,6 +62,12 @@ the tamper matrix are engine-side state machines, not model judgment calls.
   `hypothesis_resolve` (confirmed requires evidence refs) → `validate_finding`.
   `class_matrix_status` (45 classes) must end tested or `n_a(justified)` per asset —
   silently skipped classes fail the closure gate.
+- **Layer 15 REV loop** (law: `skills/rev_method.md`): `rev_asset_pull` (in-scope JS,
+  cap `REV_ASSET_MAX`) → `rev_js_mine` (endpoints/params/masked secrets/role gates →
+  app model) → `rev_sourcemap_fetch` (exposed maps = finding candidates AND testing
+  material) → `rev_api_probe` (budgeted battery, `REV_PROBE_MAX`/host) → `rev_model`.
+  Secrets are report-only; client gates are not server authorization (canary test);
+  a live verb or a leak is a candidate — `validate_finding` still applies.
 - **Closure gate:** `closure_check` — 7 conditions (coverage, ladder completion, OOB
   final poll, ≥2 auth contexts, evidence refs, validator sign-off on high+, skim
   detection at 0.4 tool calls/cell and 6 probes/param). `can_close=false` → verdict

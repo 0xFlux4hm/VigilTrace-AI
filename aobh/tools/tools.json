@@ -2,7 +2,7 @@
   "meta": {
     "name": "aobh-tools",
     "version": "1.0.0",
-    "protocol": "MCP-style tool definitions (JSON Schema inputSchema per tool). Burp tools proxy to the Burp extension bridge; mission_*/rag_*/atap_*/waf_*/captcha_* tools run local engines agent-side, with all target-facing HTTP flowing through the bridge. The shipped rag/server.py serves all six groups. See IMPLEMENTATION.md. Layer 12 (aobh.tamper) adds parameter tampering with change observation; Layer 11 gates (sequence_next, closure_check) and the OOB ledger (oob_register/oob_poll over Collaborator) ride the mission store. Layer 13 (aobh.daemon) runs unattended campaign cycles — kill switch, fresh-scope preflight, budget caps, crash recovery, morning reports; Layer 14 (aobh.novelty) keeps the 45-class matrix accounting, scans anomalies into hypothesis hints and runs the evidence-gated hypothesis board; aobh.veteran scores a surface into a 10-year-operator hit-list. See docs/IMPLEMENTATION.md.",
+    "protocol": "MCP-style tool definitions (JSON Schema inputSchema per tool). Burp tools proxy to the Burp extension bridge; mission_*/rag_*/atap_*/waf_*/captcha_* tools run local engines agent-side, with all target-facing HTTP flowing through the bridge. The shipped rag/server.py serves all six groups. See IMPLEMENTATION.md. Layer 12 (aobh.tamper) adds parameter tampering with change observation; Layer 11 gates (sequence_next, closure_check) and the OOB ledger (oob_register/oob_poll over Collaborator) ride the mission store. Layer 13 (aobh.daemon) runs unattended campaign cycles — kill switch, fresh-scope preflight, budget caps, crash recovery, morning reports; Layer 14 (aobh.novelty) keeps the 45-class matrix accounting, scans anomalies into hypothesis hints and runs the evidence-gated hypothesis board; aobh.veteran scores a surface into a 10-year-operator hit-list. Layer 15 (aobh.rev) actively reverse engineers the selected target: pulls in-scope JS/source maps through the bridge, mines endpoints/params/secrets/role gates, recovers source maps, runs a budgeted API probe battery and builds the app model (rev_model.json). See docs/IMPLEMENTATION.md.",
     "response_envelope": "Every tool returns {\"ok\": true, \"data\": ...} or {\"ok\": false, \"error\": \"...\", \"hint\": \"...\"}. Responses are JSON.",
     "rag": {
       "corpus": "15,219 publicly disclosed HackerOne reports (428 programs, 215 vuln types, 3,241 paid) from github.com/reddelexc/hackerone-reports data.csv",
@@ -97,7 +97,7 @@
         "raise_issue"
       ]
     },
-    "surface": 67,
+    "surface": 72,
     "groups": {
       "burp_bridge": 15,
       "mission_control": 16,
@@ -3274,6 +3274,98 @@
         "required": [
           "feature"
         ]
+      }
+    },
+    {
+      "name": "rev_asset_pull",
+      "group": "rev",
+      "description": "Layer 15 asset store: pull in-scope JS/CSS bundles through the bridge (scope-gated, annotated 'REV asset pull'), content-addressed under rev/assets/ with a manifest; detects //# sourceMappingURL references. Budget REV_ASSET_MAX per engagement (default 100); scope refusals are final — nothing retried.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "asset urls — export from proxy history / sitemap first."
+          },
+          "max_assets": {
+            "type": "integer",
+            "description": "override the REV_ASSET_MAX cap for this call (never exceeds it silently)."
+          }
+        },
+        "required": [
+          "urls"
+        ]
+      }
+    },
+    {
+      "name": "rev_sourcemap_fetch",
+      "group": "rev",
+      "description": "Layer 15 source-map recovery: fetch + parse .map files referenced by pulled JS (10 per call — read, don't mirror); recover sourcesContent into rev/recovered/ and return an info-disclosure finding candidate per exposed map. Recovered sources re-enter rev_js_mine as testing material.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "one JS asset url; omit to handle every pending map."
+          }
+        }
+      }
+    },
+    {
+      "name": "rev_js_mine",
+      "group": "rev",
+      "description": "Layer 15 offline JS mining: endpoints, parameter names, masked secret candidates (report_only law — never used), client-side role gates, source-map refs, GraphQL usage, internal host hints; folds everything into the app model and returns law-routed candidates — leads, never findings.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "one pulled asset; omit to mine every unmined asset."
+          }
+        }
+      }
+    },
+    {
+      "name": "rev_api_probe",
+      "group": "rev",
+      "description": "Layer 15 budgeted API-surface battery on one endpoint: OPTIONS method discovery, method walk (POST/PUT/PATCH/DELETE), malformed-body error elicitation, bogus-param diff — every send through the bridge with a 'REV probe' note; classifies allowed methods, unexpectedly-live verbs, error-schema leaks. Budget REV_PROBE_MAX per host (default 40); exhausted budget blocks, never bypasses. A live verb or a leak is a candidate — confirm via canary tamper, then validate_finding.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "endpoint to probe (from rev_js_mine / coverage)."
+          },
+          "max_probes": {
+            "type": "integer",
+            "description": "override REV_PROBE_MAX for this host."
+          }
+        },
+        "required": [
+          "url"
+        ]
+      }
+    },
+    {
+      "name": "rev_model",
+      "group": "rev",
+      "description": "Layer 15 app model readout: show (raw model), render (markdown readout with live-confirmation state), gaps (unconfirmed endpoints, unclassified ID schemes, unvalidated secret candidates — feeds triage and daemon cycle prompts), reset.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "show",
+              "render",
+              "gaps",
+              "reset"
+            ]
+          }
+        }
       }
     }
   ]

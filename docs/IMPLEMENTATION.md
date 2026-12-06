@@ -1,11 +1,11 @@
-# IMPLEMENTATION.md — runtime, sequences, OOB infra, Layer 12/13/14, veteran playbook
+# IMPLEMENTATION.md — runtime, sequences, OOB infra, Layer 12/13/14/15, veteran playbook
 
 This document is the implementation companion to `docs/01-system-prompt.md` (agent
-doctrine), `docs/02-tools.md` (generated 67-tool index), `docs/03-implementation-notes.md`
+doctrine), `docs/02-tools.md` (generated 72-tool index), `docs/03-implementation-notes.md`
 and `docs/bridge-protocol.md`. It covers the systems that make the doctrine
 mechanical: the OpenCode runtime layer, the sequence/closure gates, the out-of-band
 channel, the Layer 12 parameter-tamper pipeline, Layer 13 unattended operations,
-the Layer 14 novelty engine, and the veteran playbook.
+the Layer 14 novelty engine, the Layer 15 reverse-engineering loop, and the veteran playbook.
 
 ## 1. OpenCode runtime layer (`.opencode/` + `opencode.json` + `AGENTS.md`)
 
@@ -21,9 +21,9 @@ The agent side runs on OpenCode (V2 config schema):
   so every action lands in `run_log.jsonl`).
 - `.opencode/agents/` — `orchestrator` (primary) + `validator`, `recon-triage`,
   `diff-analyst` (subagents; fresh child sessions, their own permission sets).
-- `.opencode/commands/` — 16 operator commands: mission · status · scope · recon ·
+- `.opencode/commands/` — 19 operator commands: mission · status · scope · recon ·
   triage · debt · coverage · test · tamper · observe · payload · oob · validate ·
-  approve · abort · report.
+  approve · abort · report · daemon · novelty · rev.
 - `AGENTS.md` — project rules auto-loaded into every session (law ladder, hard gates,
   sequences, obedience mechanics).
 
@@ -156,13 +156,47 @@ A decade of pattern data as code, feeding triage and daemon cycles:
   classes (matrix ids), first probes, watch-outs ("confirm through canaries, not
   claim volume").
 
-## 8. Operating notes
+## 8. Layer 15 — active reverse engineering (aobh.rev)
+
+Reads what the target actually serves — JS bundles, source maps, headers,
+error bodies — and builds a model of how the application is constructed.
+Doctrine: `skills/rev_method.md`; operator entry: `/rev`.
+
+- **Asset store** (`assets.py`) — `rev_asset_pull` fetches in-scope bundles
+  through the bridge (annotated `REV asset pull`, scope refusals final),
+  stores them content-addressed under `rev/assets/` with a manifest
+  (`rev_assets.json`); cap `REV_ASSET_MAX` (100/engagement). JS assets get
+  their `//# sourceMappingURL` references detected on pull.
+- **JS mining** (`jsmine.py`) — deterministic, offline: endpoints (quoted
+  path strings minus static assets), parameter names (query strings + JS
+  accessors), a masked credential battery (AWS/Stripe/Google/Slack/JWT/
+  private blocks/assigned creds — report_only law), client role gates
+  (`role === 'admin'`, `permissions.includes`), source-map refs, GraphQL
+  usage, internal-host hints. Output: law-routed candidates — leads, never
+  findings.
+- **Source-map recovery** — `rev_sourcemap_fetch` pulls + parses `.map`
+  files (10/call), recovers `sourcesContent` into `rev/recovered/`, and
+  returns an info-disclosure finding candidate per exposed map; recovered
+  sources re-enter mining as testing material.
+- **API probing** (`apiprobe.py`) — `rev_api_probe` runs an 8-probe battery
+  per endpoint (OPTIONS discovery, method walk POST/PUT/PATCH/DELETE,
+  malformed-body error elicitation, bogus-param diff), every send through
+  the bridge with a `REV probe` note; budget `REV_PROBE_MAX` (40/host,
+  ledger `rev_state.json`) blocks when exhausted. Analysis classifies
+  allowed methods, unexpectedly-live verbs, error-schema leaks and server
+  fingerprints; a live verb is a canary-tamper lead, not a claim.
+- **App model** (`model.py`) — `rev_model.json` merges endpoint → params →
+  sources → live-confirmation across sessions; `render` is the markdown
+  readout, `gaps()` (unconfirmed endpoints, unclassified ID schemes,
+  unvalidated secret candidates) feeds triage and daemon cycle prompts.
+
+## 9. Operating notes
 
 - Run the agent side: `pip install -e ".[dev]"`, load the extension jar in Burp,
   `cp .env.example .env`, then `opencode` in the repo root (the `aobh` MCP server
   auto-starts via `opencode.json`).
-- Regenerate the tool index after manifest changes: `make docs` (67-tool surface).
+- Regenerate the tool index after manifest changes: `make docs` (72-tool surface).
 - Offline verification: `make smoke` (6 checks incl. authz gate refusal + manifest
-  surface) and `make test` (70 pytest tests incl. the Layer 11/12/13/14 suites).
+  surface) and `make test` (84 pytest tests incl. the Layer 11/12/13/14/15 suites).
 - Unattended runs: `make daemon` (or `daemon_start`), kill switch + preflight law
   in `DAEMON.md`.
