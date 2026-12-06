@@ -52,7 +52,7 @@ agent (.opencode/agents/orchestrator.md) ──stdio MCP── aobh.tools.server
 | `scripts/` | gen_docs, ingest, smoke |
 | `aobh/dashboard/` | **Mission Control** — live HTTP dashboard of every agent subsystem + sidebar views (`state.py` snapshot, `page.py`, stdlib `server.py`) |
 | `aobh/terminal/` | **Interactive local terminal** — real PTY sessions (POSIX pty / pywinpty / pipe fallback), RFC 6455 WebSocket server, shell detection, security layer |
-| `tests/` | pytest suite (119 tests; the ported harnesses carry 163 in-suite checks) |
+| `tests/` | pytest suite (136 tests; the ported harnesses carry 163 in-suite checks) |
 
 ## Quickstart
 
@@ -163,10 +163,105 @@ protocol against a loopback upstream, scope enforced fail-closed) plus
 cycle against a deliberately vulnerable loopback app, authorized by a fresh
 `scope.md`, executed through the real tool surface.
 
+## FreeLLMAPI gateway (default OpenCode provider)
+
+[FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi) is a self-hosted,
+OpenAI-compatible gateway that aggregates free tiers of ~87 upstream providers
+behind one unified key with automatic failover. **It is a personal
+experimentation gateway — there is no production SLA, no capacity guarantee,
+and upstream availability changes with the free catalogs.** Use Z.ai
+(GLM-4.6, still configured below) or a paid provider for anything that must
+be dependable. It is now the default model (`freellmapi/auto-smart`) in
+`opencode.json`; the Z.ai provider stays fully configured and selectable
+(`zai/glm-4.6`).
+
+### Install and start the gateway
+
+```bash
+curl -fsSL https://freellmapi.co/install.sh | bash   # Docker-based; creates ~/freellmapi
+# open http://localhost:3000/... → the gateway dashboard on http://localhost:3001
+# 1) Keys page → add your upstream provider keys
+# 2) copy the unified key (looks like "freellmapi-…")
+```
+
+Windows (PowerShell): use Docker Desktop or `npm`:
+
+```powershell
+# Docker Desktop approach (recommended)
+curl.exe -fsSL https://freellmapi.co/install.sh -o install.sh; bash install.sh
+
+# npm approach
+npm install; npm run dev        # server :3001, dashboard :5173
+
+# environment variables for the current session
+$env:FREELLMAPI_BASE_URL = "http://127.0.0.1:3001/v1"
+$env:FREELLMAPI_API_KEY  = "freellmapi-your-unified-key"
+$env:ZAI_API_KEY         = "your-zai-key"        # optional alternative provider
+# persist for future sessions:
+[Environment]::SetEnvironmentVariable("FREELLMAPI_API_KEY", "freellmapi-your-unified-key", "User")
+```
+
+### Provider key configuration (this repo)
+
+```bash
+cp .env.example .env              # never commit .env — it is git-ignored
+# FREELLMAPI_BASE_URL=http://127.0.0.1:3001/v1
+# FREELLMAPI_API_KEY=freellmapi-…   ← unified key from the gateway dashboard
+# FREELLMAPI_DEFAULT_MODEL=auto:smart
+```
+
+`opencode.json` reads them via OpenCode's `{env:…}` interpolation — no key is
+ever hardcoded, and the dashboard strips `apiKey` values when rendering config.
+
+### OpenCode integration
+
+- Primary model: `freellmapi/auto-smart` (the gateway's router picks an
+  upstream per request). Aliases map through the schema's `modelID` field:
+  `auto-smart → auto:smart`, `auto-fast → auto:fast`,
+  `auto-reliable → auto:reliable` (a named fallback-chain profile you define
+  in the gateway).
+- Per-agent routing: `recon-triage` and `diff-analyst` run `freellmapi/auto-fast`
+  (many cheap calls), `validator` runs `freellmapi/auto-smart` (adversarial
+  re-runs), the orchestrator inherits the primary model. Limits are declared
+  conservatively (128k context) because the router decides the real upstream
+  per request; tool calling is explicitly enabled — the 72-tool surface needs it.
+- Failover and upstream selection belong to the GATEWAY, not the repo: the
+  deterministic engines (orchestrator, sequences, budgets, validator) gained no
+  inference dependency; only the dashboard gained a monitoring endpoint.
+
+### Dashboard monitoring
+
+Mission Control → **LLM Providers** → *FreeLLMAPI gateway* panel
+(`GET /api/freellmapi/status`, loopback-only, stdlib HTTP client, ~3 s timeout):
+gateway URL, connection state, authentication state, active alias, available
+aliases, upstream model catalog (count + `auto:*` entries), last check /
+last successful check, gateway error classification, and the Z.ai alternative
+status. **Gateway availability and upstream model availability are reported
+separately** — a 401 means the gateway is up but the key is wrong. The key
+value is never echoed, never logged; the probe is an authenticated
+`GET /v1/models` and sends no prompts or engagement content.
+
+### Troubleshooting
+
+| symptom | meaning | fix |
+| --- | --- | --- |
+| `gateway unreachable` | nothing answered on `FREELLMAPI_BASE_URL` | start the gateway (`curl -fsSL https://freellmapi.co/install.sh \| bash`), check the port |
+| `auth_failed` (HTTP 401/403) | unified key missing/wrong | re-copy the key from the gateway dashboard into `.env` (`FREELLMAPI_API_KEY`) |
+| gateway up, `upstream_models_available: false` | no upstream keys added or all rate-limited | add provider keys on the gateway's Keys page; check its quota dashboard |
+| tool calls failing through OpenCode | model without tool support | keep `capabilities.tools: true` aliases (already set); avoid pinning a non-tool upstream |
+| want determinism instead | free tiers rotate upstreams | set `"model": "zai/glm-4.6"` in `opencode.json` (or per-agent `model:`) |
+
+### Manual Z.ai alternative (no gateway)
+
+Z.ai GLM-4.6 remains fully configured: set `ZAI_API_KEY` in `.env`, then either
+flip `"model"` in `opencode.json` to `zai/glm-4.6` or pin specific agents with
+`model: zai/glm-4.6` in their `.opencode/agents/*.md` frontmatter. Both
+providers can coexist — OpenCode switches per agent or per session.
+
 ## Tests
 
 ```bash
-make test                         # 119 pytest tests — orchestrator, atap, waf+captcha,
+make test                         # 136 pytest tests — orchestrator, atap, waf+captcha,
                                   #  daemon/novelty/veteran/rev suites, manifest↔registry↔FastMCP
                                   #  contract, cross-language bridge e2e (real Java server vs real
                                   #  Python client; auto-builds the jar when it is missing)

@@ -1,6 +1,7 @@
 ---
 description: Diff-analyst — signal/noise classification of tamper diffs and delta attribution
 mode: subagent
+model: freellmapi/auto-fast
 color: "#eab308"
 steps: 30
 permissions:

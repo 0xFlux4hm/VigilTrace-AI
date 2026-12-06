@@ -308,6 +308,9 @@ PAGE_TEMPLATE = """<!doctype html>
     <section><h2>LLM providers <span class="src">opencode.json · apiKey values stripped</span></h2>
       <div class="bd"><dl class="kv settings" id="providersKv"></dl><div class="termnote" id="providersNote"></div></div>
     </section>
+    <section><h2>FreeLLMAPI gateway <span class="src">GET /api/freellmapi/status · loopback-only</span></h2>
+      <div class="bd"><dl class="kv settings" id="freellmKv"></dl><div class="termnote" id="freellmNote"></div></div>
+    </section>
     <section><h2>Provider switch events <span class="src">engine logs</span></h2>
       <div class="bd"><div class="termnote">The engine emits no provider-switch events (provider selection is
         OpenCode configuration, not engine state). This panel lists whatever the engine actually logged —
@@ -782,6 +785,30 @@ function renderProviders(){
     if(feed){feed.innerHTML="";(lastState&&(lastState.events&&lastState.events.feed)||[]).forEach(function(e){
       var li=el("li");li.innerHTML='<span class="t">'+esc((e.created_at||"").slice(11,19))+'</span> '+esc(e.text||e.note||e.title||"");feed.appendChild(li);});}
   }).catch(function(){note.textContent="failed to load /api/providers";});
+  renderFreellm();
+}
+function renderFreellm(){
+  var kv=$("freellmKv"), note=$("freellmNote");
+  if(!kv) return; kv.innerHTML=""; note.textContent="probing gateway…";
+  if(isDemo){note.textContent="DEMO mode — no server: the status endpoint is GET /api/freellmapi/status";return;}
+  fetch("/api/freellmapi/status",{cache:"no-store"}).then(function(r){return r.json();}).then(function(d){
+    kv.innerHTML=""; note.textContent=d.note||"";
+    var up = d.availability && d.availability.gateway_up;
+    var gateState = up ? "gateway reachable" : "gateway unreachable";
+    [["Gateway URL",(d.gateway&&d.gateway.url)||"—"],
+     ["Connection",gateState+((d.gateway&&d.gateway.http_status)?(" · HTTP "+d.gateway.http_status):"")+((d.gateway&&d.gateway.latency_ms!=null)?(" · "+d.gateway.latency_ms+" ms"):"")],
+     ["Authentication",(d.auth&&d.auth.state||"—")+(d.auth&&d.auth.key_present?" (key present, value never echoed)":" (FREELLMAPI_API_KEY unset)")],
+     ["Active model alias",d.active_model||"—"],
+     ["Available aliases",Object.keys(d.aliases||{}).map(function(k){return k+" → "+d.aliases[k];}).join(", ")||"—"],
+     ["Upstream model catalog",(d.models&&d.models.count!=null)?(d.models.count+" models · auto: "+((d.models.auto_aliases||[]).join(", ")||"—")):"unknown (see connection)"],
+     ["Last connection check",(d.checks&&d.checks.last_check_at)||"—"],
+     ["Last successful check",(d.checks&&d.checks.last_success_at)||"—"],
+     ["Gateway error",(d.error&&d.error.kind)?(d.error.kind+(d.error.message?": "+d.error.message:"")):"none"],
+     ["Z.ai alternative",(d.zai&&d.zai.configured)?("configured · "+(d.zai.models||[]).join(",")+(d.zai.key_present?" · key present":" · key unset")+" · "+(d.zai.baseURL||"")):"not configured"]
+    ].forEach(function(r){
+      kv.appendChild(el("dt",null,r[0]));
+      var dd=el("dd",null,String(r[1]));dd.className="mono";kv.appendChild(dd);});
+  }).catch(function(){note.textContent="failed to load /api/freellmapi/status"; kv.innerHTML="";});
 }
 function renderSettings(){ /* rendered in renderExtras; kept for explicit nav hook */ }
 

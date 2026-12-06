@@ -1,6 +1,7 @@
 ---
 description: Adversarial validator — independent PoC re-runs, FP kills, closure sign-off
 mode: subagent
+model: freellmapi/auto-smart
 color: "#22c55e"
 steps: 60
 permissions:

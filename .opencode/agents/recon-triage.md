@@ -1,6 +1,7 @@
 ---
 description: Recon-triage operator — governed recon runs, asset scoring, debt zeroing
 mode: subagent
+model: freellmapi/auto-fast
 color: "#3b82f6"
 steps: 80
 permissions:

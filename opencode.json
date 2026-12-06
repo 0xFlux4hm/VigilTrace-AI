@@ -1,6 +1,6 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "model": "zai/glm-4.6",
+  "model": "freellmapi/auto-smart",
   "default_agent": "orchestrator",
   "instructions": ["AGENTS.md"],
   "providers": {
@@ -16,6 +16,35 @@
         "glm-4.6": {
           "name": "GLM-4.6",
           "limit": { "context": 200000, "output": 32000 }
+        }
+      }
+    },
+    "freellmapi": {
+      "name": "FreeLLMAPI Gateway",
+      "env": ["FREELLMAPI_API_KEY"],
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "{env:FREELLMAPI_BASE_URL}",
+        "apiKey": "{env:FREELLMAPI_API_KEY}"
+      },
+      "models": {
+        "auto-smart": {
+          "modelID": "auto:smart",
+          "name": "Auto Smart — gateway routes across free upstreams",
+          "limit": { "context": 128000, "output": 16000 },
+          "capabilities": { "tools": true }
+        },
+        "auto-fast": {
+          "modelID": "auto:fast",
+          "name": "Auto Fast — latency-optimized routing",
+          "limit": { "context": 128000, "output": 8000 },
+          "capabilities": { "tools": true }
+        },
+        "auto-reliable": {
+          "modelID": "auto:reliable",
+          "name": "Auto Reliable — named fallback-chain profile",
+          "limit": { "context": 128000, "output": 8000 },
+          "capabilities": { "tools": true }
         }
       }
     }

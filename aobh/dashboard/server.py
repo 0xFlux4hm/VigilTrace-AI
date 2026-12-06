@@ -39,6 +39,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from aobh.dashboard.freellm import status as freellm_status
 from aobh.dashboard.page import PAGE_TEMPLATE
 from aobh.dashboard.state import snapshot
 from aobh.orchestrator.store import MissionStore
@@ -132,6 +133,11 @@ def make_handler(engagement_dir: Path, bridge_client=None, token: str | None = N
                     return self._json(403, {"ok": False, "error": "forbidden",
                                             "hint": "provider config details are loopback-only"})
                 return self._json(200, providers_doc())
+            if path == "/api/freellmapi/status":
+                if not is_loopback(self._peer()):
+                    return self._json(403, {"ok": False, "error": "forbidden",
+                                            "hint": "gateway probing is loopback-only"})
+                return self._json(200, freellm_status(engagement_dir))
             if path == "/api/server":
                 if not is_loopback(self._peer()):
                     return self._json(403, {"ok": False, "error": "forbidden",
@@ -140,7 +146,7 @@ def make_handler(engagement_dir: Path, bridge_client=None, token: str | None = N
                                         "note": "local server info; pages embed the token at render time"})
             return self._json(404, {"ok": False, "error": "not_found", "hint":
                                     "GET / /state /healthz /api/shells /api/terminal "
-                                    "/api/agent/events /api/providers"})
+                                    "/api/agent/events /api/providers /api/freellmapi/status"})
 
         def do_POST(self) -> None:
             path = self.path.split("?", 1)[0]
