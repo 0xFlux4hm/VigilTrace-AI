@@ -155,7 +155,7 @@ def test_kill_switch_and_approval_writeback(tmp_path):
         # MissionStore caches reads per instance (single-writer engine design),
         # so a fresh instance reads the server's write from disk.
         rec = next(a for a in MissionStore(tmp_path).approvals() if a["id"] == "APR-002")
-        assert rec["status"] == "approved" and rec["decided_by"] == "dashboard"
+        assert rec["status"] == "approved" and rec["decided_by"].startswith("operator (Ed25519 verified")
         # and a bad decision is refused
         req = urllib.request.Request(base + "/api/approval", method="POST",
                                      data=json.dumps({"id": "APR-002", "decision": "maybe"}).encode(),

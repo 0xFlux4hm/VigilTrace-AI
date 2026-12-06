@@ -8,6 +8,11 @@ CLI and the tests all go through:
     when the bridge is down so local work can continue first),
   * everything else → a local engine handler from the package registers.
 
+Privilege gates run HERE, before any bridge call (Stage 2/3): scope expansion
+via ``bootstrap_override`` and Burp issue creation both demand engine-verified
+authorization — the Python gate refuses first, then the Java ScopeGuard
+re-checks (the AGENTS.md defense-in-depth claim, now actually true).
+
 Local handlers are built lazily and re-buildable (``reset()``) so tests can
 point the engines at a fresh engagement dir via the environment. Handlers have
 signature ``handler(args: dict) -> dict`` — one positional dict, the contract
@@ -111,8 +116,12 @@ def dispatch(name: str, arguments: dict | None) -> dict:
         return {"ok": False, "error": "unknown_tool",
                 "hint": f"No tool named {name!r}; the 72-tool surface lives in aobh/tools/tools.json."}
     if tool["group"] == "burp_bridge":
+        args = dict(arguments or {})
+        gate = _privileged_bridge_gate(name, args)
+        if gate is not None:
+            return gate
         try:
-            return bridge_client().call(name, dict(arguments or {}))
+            return bridge_client().call(name, args)
         except BridgeError as e:
             return {"ok": False, "error": e.error,
                     "hint": e.hint or "Is Burp running with the AI Agent Bridge extension? "
@@ -128,3 +137,98 @@ def dispatch(name: str, arguments: dict | None) -> dict:
     except Exception as e:  # never crash the server on one call
         return {"ok": False, "error": f"tool_error in {name}",
                 "hint": f"{type(e).__name__}: {e}"[:300]}
+
+
+# --------------------------------------------------------------------------
+# privilege gates (run BEFORE the Java bridge sees the call)
+# --------------------------------------------------------------------------
+
+def _gate_envelope(error: str, hint: str) -> dict:
+    return {"ok": False, "error": error, "hint": hint,
+            "gated": True,
+            "note": "autonomy preserved: request the authorization, continue other "
+                    "authorized tasks meanwhile — a block is a reroute, never a halt"}
+
+
+def _privileged_bridge_gate(name: str, args: dict) -> dict | None:
+    """Returns an error envelope when a privileged bridge call lacks valid
+    operator authorization; None when the call may proceed. Refuses FIRST (the
+    Java ScopeGuard then re-checks as the second enforcement point)."""
+    if name == "add_to_scope" and args.get("bootstrap_override"):
+        return _gate_scope_expansion(args)
+    if name == "raise_issue":
+        return _gate_raise_issue(args)
+    return None
+
+
+def _gate_scope_expansion(args: dict) -> dict | None:
+    """Scope expansion is a privilege boundary (AGENTS.md law 1). Autonomous
+    endpoint discovery inside the authorized scope needs NO approval — only
+    WIDENING the registry does, and only with an Ed25519 operator signature
+    bound to an approved scope.expansion approval. The signature is consumed
+    here, at the actual privileged call."""
+    from aobh.orchestrator.operator_auth import OperatorAuthority, OP_SCOPE_EXPANSION
+    from aobh.orchestrator.store import MissionStore
+
+    auth = args.get("operator_auth")
+    prefix = str(args.get("url_prefix", ""))
+    try:
+        store = MissionStore(get_config().engagement_dir)
+    except Exception as e:
+        return _gate_envelope("scope_gate_unavailable", f"{type(e).__name__}: {e}"[:200])
+    apr = None
+    if isinstance(auth, dict):
+        apr = next((a for a in store.approvals() if a["id"] == auth.get("approval_id")), None)
+    if apr is None or apr.get("status") != "approved":
+        return _gate_envelope(
+            "scope_expansion_not_authorized",
+            "bootstrap_override widens the authorized scope — request it first: "
+            "request_approval(title=..., action='scope.expansion', "
+            "params={url_prefix: ...}), let the operator approve it in Mission Control, "
+            "then pass the approval's auth_sig as operator_auth. Endpoint discovery "
+            "inside the EXISTING scope needs no approval at all.")
+    if apr.get("action") != "scope.expansion":
+        return _gate_envelope("scope_expansion_wrong_approval",
+                              f"approval {apr['id']} is not a scope.expansion approval")
+    approved_prefix = str((apr.get("params") or {}).get("url_prefix", ""))
+    if approved_prefix and not prefix.startswith(approved_prefix):
+        return _gate_envelope(
+            "scope_expansion_prefix_mismatch",
+            f"operator approved widening to {approved_prefix!r}, not {prefix!r}")
+    authority = OperatorAuthority(store.dir)
+    try:
+        authority.verify(auth, dict(apr.get("auth") or {}))
+        authority.consume_nonce(auth["nonce"])
+    except PermissionError as e:
+        return _gate_envelope("scope_expansion_unauthorized", str(e)[:300])
+    # authorized: mark the approval consumed so the same signature cannot be re-used
+    try:
+        store.update_approval(apr["id"], scope_auth_consumed=True)
+    except Exception:
+        pass
+    return None
+
+
+def _gate_raise_issue(args: dict) -> dict | None:
+    """A Burp issue is an externally visible claim: creating one requires a
+    finding that the validation engine marked validated/confirmed — a finding
+    id the agent cannot conjure (validate_finding derives it from evidence)."""
+    from aobh.orchestrator.store import MissionStore
+
+    fid = str(args.get("validated_finding_id", "") or args.get("finding_id", ""))
+    try:
+        store = MissionStore(get_config().engagement_dir)
+    except Exception as e:
+        return _gate_envelope("issue_gate_unavailable", f"{type(e).__name__}: {e}"[:200])
+    finding = next((f for f in store.findings() if f["id"] == fid), None) if fid else None
+    if finding is None or finding.get("status") not in ("validated", "confirmed"):
+        return _gate_envelope(
+            "issue_requires_validated_finding",
+            "raise_issue needs validated_finding_id of a finding whose status is "
+            "validated or confirmed (validate_finding derives that from evidence "
+            "artifacts, not from agent claims). Inconclusive or suspected signals "
+            "stay findings, not Burp issues.")
+    # carry the finding reference through for honest provenance in Burp
+    args.setdefault("provenance", f"validated:{fid}")
+    args["validated_finding_id"] = fid
+    return None

@@ -246,6 +246,16 @@ class MissionStore:
         items = self.approvals()
         for a in items:
             if a["id"] == approval_id:
+                # transition guard: once decided, the decision is immutable — no
+                # dashboard write, engine replay, or stale cache may flip it again
+                if a.get("decided_at"):
+                    touching = {"status", "decided_at", "decided_by"} & set(fields)
+                    relabel = any(fields.get(k) != a.get(k) for k in touching)
+                    if relabel:
+                        raise MissionStoreError(
+                            f"approval {approval_id} already decided "
+                            f"({a['status']} at {a['decided_at']}) — decisions are immutable; "
+                            "request a new approval if the situation changed")
                 a.update(fields)
                 self._write("approvals", items)
                 return a

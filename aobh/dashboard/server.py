@@ -41,6 +41,7 @@ from pathlib import Path
 
 from aobh.dashboard.freellm import status as freellm_status
 from aobh.dashboard.page import PAGE_TEMPLATE
+from aobh.orchestrator.operator_auth import OperatorSigner
 from aobh.dashboard.state import snapshot
 from aobh.orchestrator.store import MissionStore
 from aobh.terminal.manager import TerminalError, TerminalManager
@@ -62,6 +63,11 @@ def make_handler(engagement_dir: Path, bridge_client=None, token: str | None = N
     token = token or new_token()
     manager = manager or TerminalManager(default_cwd=str(_REPO_ROOT))
     agent_bus = AgentEventBus(engagement_dir)
+    # Operator authority (Stage 2): a fresh Ed25519 keypair lives ONLY in this
+    # process; the public half is published for the engine to verify against.
+    # Approve buttons sign here — the AI can never mint a signature.
+    signer = OperatorSigner.generate()
+    signer.publish(engagement_dir)
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -173,8 +179,11 @@ def make_handler(engagement_dir: Path, bridge_client=None, token: str | None = N
                 return self._terminal_create(payload)
             if path == "/api/agent/control":
                 return self._agent_control(payload)
+            if path == "/api/operator/authorize":
+                return self._operator_authorize(payload)
             return self._json(404, {"ok": False, "error": "not_found", "hint":
-                                    "POST /api/approval /api/terminal /api/agent/control"})
+                                    "POST /api/approval /api/terminal /api/agent/control "
+                                    "/api/operator/authorize"})
 
         def do_DELETE(self) -> None:
             path = self.path.split("?", 1)[0]
@@ -197,17 +206,74 @@ def make_handler(engagement_dir: Path, bridge_client=None, token: str | None = N
             if decision not in ("approved", "denied"):
                 return self._json(400, {"ok": False, "error": "bad_request",
                                         "hint": "decision must be 'approved' or 'denied'"})
+            # Approvals flow through the ENGINE (not a bare store write) so the
+            # operator signature is verified, the nonce consumed exactly once,
+            # decided approvals stay immutable, and the audit trail records it.
+            from aobh.orchestrator.engine import MissionCore, MissionError
+            core = MissionCore(engagement_dir)
             try:
-                updated = store.update_approval(approval_id, status=decision,
-                                                decided_at=time.strftime("%Y-%m-%dT%H:%M:%S"),
-                                                decided_by="dashboard",
-                                                note=str(payload.get("note", ""))[:200])
+                if decision == "approved":
+                    apr_rec = next((a for a in core.store.approvals() if a["id"] == approval_id), None)
+                    if apr_rec is None:
+                        return self._json(404, {"ok": False, "error": "unknown_approval",
+                                                "hint": f"no approval {approval_id}"})
+                    if apr_rec.get("status") == "denied":
+                        return self._json(409, {"ok": False, "error": "already_decided",
+                                                "hint": f"{approval_id} was denied — decisions are final"})
+                    auth_block = apr_rec.get("auth") or None
+                    if auth_block:
+                        auth = signer.sign_auth(approval_id=approval_id, approval_auth=auth_block)
+                    else:
+                        # legacy approval without a challenge block: bind the real
+                        # mission/permission fields so the engine verifies them
+                        m = core.store.mission() or {}
+                        auth = signer.sign_auth(
+                            mission_id=m.get("mission_id", ""), approval_id=approval_id,
+                            operation="approval.approve", target=m.get("target", ""),
+                            permission=str(apr_rec.get("action", "")),
+                            engagement=Path(engagement_dir).name)
+                    res = core.mission_control(action="approve", approval_id=approval_id,
+                                               operator_auth=auth,
+                                               note=str(payload.get("note", ""))[:200])
+                else:
+                    res = core.mission_control(action="deny", approval_id=approval_id,
+                                               operator_reference="dashboard (operator click)",
+                                               note=str(payload.get("note", ""))[:200])
+            except MissionError as exc:
+                return self._json(409, {"ok": False, "error": str(exc), "hint": exc.hint})
             except Exception as exc:
                 return self._json(404, {"ok": False, "error": "unknown_approval",
                                         "hint": f"{type(exc).__name__}: {exc}"})
+            apr = (res.get("data") or {}).get("approval", {})
             return self._json(200, {"ok": True, "decision": decision, "approval": {
-                "id": updated.get("id"), "status": updated.get("status"),
-                "title": updated.get("title", ""), "decided_at": updated.get("decided_at")}})
+                "id": apr.get("id"), "status": apr.get("status"),
+                "title": apr.get("title", ""), "decided_at": apr.get("decided_at"),
+                "decided_by": apr.get("decided_by"),
+                "auth_sig": apr.get("auth_sig") or None}})
+
+        def _operator_authorize(self, payload: dict) -> None:
+            """Sign a privileged-action binding for the operator (budget raises,
+            hard-pause resolution, scope.expansion hand-off). Loopback-only; the
+            engine verifies + consumes. The private key never leaves this process."""
+            try:
+                mission_id = (store.mission() or {}).get("mission_id", "")
+            except Exception:
+                mission_id = ""
+            if payload.get("approval_auth"):
+                auth = signer.sign_auth(approval_id=str(payload.get("approval_id", "")),
+                                        approval_auth=payload["approval_auth"])
+            else:
+                auth = signer.sign_auth(
+                    mission_id=mission_id,
+                    approval_id=str(payload.get("approval_id", "")),
+                    operation=str(payload.get("operation", "")),
+                    target=str(payload.get("target", "")),
+                    permission=str(payload.get("permission", "")),
+                    engagement=Path(engagement_dir).name,
+                    ttl_s=int(payload.get("ttl_minutes", 15) * 60) or 900)
+            return self._json(200, {"ok": True, "operator_auth": auth,
+                                    "note": "hand this document to the engine action that requires it; "
+                                            "single-use — one nonce, one execution"})
 
         def _terminal_create(self, payload: dict) -> None:
             try:
@@ -226,7 +292,8 @@ def make_handler(engagement_dir: Path, bridge_client=None, token: str | None = N
                 return self._json(200, {"ok": True,
                                         **agent_control(engagement_dir,
                                                         str(payload.get("action", "")).lower(),
-                                                        str(payload.get("reason", ""))[:200])})
+                                                        str(payload.get("reason", ""))[:200],
+                                                        signer=signer)})
             except AgentControlError as exc:
                 return self._json(409, {"ok": False, "error": str(exc), "hint": exc.hint})
 
@@ -359,11 +426,15 @@ class AgentControlError(Exception):
         self.hint = hint
 
 
-def agent_control(engagement_dir: Path, action: str, reason: str = "") -> dict:
+def agent_control(engagement_dir: Path, action: str, reason: str = "",
+                  signer: "OperatorSigner | None" = None) -> dict:
     """Drive the agent through ITS OWN lifecycle — engine.mission_control and the
     daemon's DAEMON_STOP kill switch. The dashboard invents no new states:
       pause → mission_control(action="pause")  (soft pause reason, engine logs it)
       resume → mission_control(action="resume") + clear DAEMON_STOP
+               (hard pauses are resolved FIRST with a signature-verified
+                operator authorization — one click for the operator, unforgeable
+                for the agent)
       stop  → mission pause + DAEMON_STOP kill switch (the documented kill path)
     """
     from aobh.orchestrator.engine import MissionCore, MissionError
@@ -374,8 +445,19 @@ def agent_control(engagement_dir: Path, action: str, reason: str = "") -> dict:
     out: dict = {"action": action}
     try:
         if action == "resume":
+            hard = mc._unresolved_hard(mc.store.mission())
+            if hard and signer is not None:
+                auth = signer.sign_auth(
+                    mission_id=mc.store.mission().get("mission_id", ""),
+                    approval_id="HARD-PAUSE", operation="pause.resolve",
+                    target=",".join(sorted(r["id"] for r in hard)),
+                    permission="hard_pause", engagement=Path(engagement_dir).name)
+                mc.mission_control(action="resolve_pause", operator_reference="dashboard (operator click)",
+                                   operator_auth=auth)
             res = mc.mission_control(action="resume", operator_reference="dashboard")
             out.update({"status": res.get("status", "active")})
+            if hard and signer is not None:
+                out["hard_pauses_resolved"] = [r["id"] for r in hard]
             kill = Path(engagement_dir) / "DAEMON_STOP"
             if kill.exists():
                 kill.unlink()

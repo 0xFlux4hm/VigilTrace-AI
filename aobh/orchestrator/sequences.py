@@ -73,11 +73,33 @@ def sequence_next_core(engagement_dir: Path) -> dict:
         return {"ok": True, "data": {"phase": "0-bootstrap", "status": status,
                                      "next_step": NEXT_STEP["0-bootstrap"],
                                      "gates": {}, "blockers": ["mission not initialized"]}}
-    if status in ("paused", "hard_paused", "ended", "aborted"):
-        blockers.append(f"mission status={status} — paused/ended missions yield no work")
+    hard = [r for r in mission.get("pause_reasons", [])
+            if r.get("hard") and not r.get("resolved_at")]
+    if status in ("paused", "ended", "aborted"):
+        detail = f"mission status={status}"
+        if hard:
+            detail += f" — HARD pauses unresolved: {[h['id'] + ':' + h['type'] for h in hard]} (only an operator lifts them)"
+        blockers.append(f"{detail} — paused/ended missions yield no work")
 
-    # budget gate: exhausted testing budgets block testing, never validation/report
-    counters = mission.get("counters", {})
+    # budget gate: exhausted testing budgets block testing, never validation/report.
+    # Bridge counters are authoritative when the bridge answers (max(agent, bridge)).
+    counters = dict(mission.get("counters", {}))
+    try:
+        import json as _json
+        import urllib.request as _ur
+        from aobh.core.config import get_config as _gc
+        cfg = _gc()
+        hdrs = {"Authorization": f"Bearer {cfg.bridge_token}"} if cfg.bridge_token else {}
+        _r = _ur.Request(f"{cfg.bridge_url.rstrip('/')}/health", headers=hdrs, method="GET")
+        with _ur.urlopen(_r, timeout=2) as _resp:
+            _bc = (_json.loads(_resp.read().decode()) or {}).get("counters") or {}
+        for k in ("requests_sent", "fuzz_requests"):
+            try:
+                counters[k] = max(int(counters.get(k, 0)), int(_bc.get(k, 0)))
+            except (TypeError, ValueError):
+                pass
+    except Exception:
+        pass  # bridge down → agent-reported counters only (honest, still bounded)
     budgets = mission.get("budgets", {})
     req_sent = counters.get("requests_sent", 0)
     max_req = budgets.get("max_requests", 0)
@@ -202,16 +224,30 @@ def closure_check_core(engagement_dir: Path, asset: str = "", strict: bool = Fal
         cond("auth_contexts", False,
              "no test accounts provisioned — differential (≥2 auth contexts) unproven", warning=True)
 
-    # 5+6 — findings carry evidence + validator verdicts for high+
-    bad_evidence = [f.get("id", "?") for f in findings
-                    if not (f.get("evidence") or f.get("refs") or f.get("proxy_id") or f.get("burp_ref"))]
+    # 5+6 — findings carry evidence + validator verdicts for high+ (Stage 3:
+    # reads the shapes the engine actually writes — evidence_keys/evidence_refs,
+    # validation as a dict — and demands VERIFIED artifacts for high+ sign-off)
+    def _has_evidence(f: dict) -> bool:
+        val = f.get("validation") or {}
+        if isinstance(val, dict) and val.get("verified_count", 0) >= 1:
+            return True
+        return bool(f.get("evidence_keys") or f.get("evidence_refs")
+                    or f.get("evidence") or f.get("refs") or f.get("proxy_id") or f.get("burp_ref"))
+
+    def _validated(f: dict) -> bool:
+        val = f.get("validation")
+        if isinstance(val, dict):
+            return (val.get("status") in ("confirmed", "validated")
+                    or val.get("triage") == "validated")
+        return val in ("validated", "confirmed") or f.get("status") in ("confirmed", "validated")
+
+    bad_evidence = [f.get("id", "?") for f in findings if not _has_evidence(f)]
     unsigned = [f.get("id", "?") for f in findings
-                if str(f.get("severity", "")).lower() in ("high", "critical")
-                and f.get("validation") not in ("validated", "confirmed")]
+                if str(f.get("severity", "")).lower() in ("high", "critical") and not _validated(f)]
     cond("evidence_refs", not bad_evidence,
          f"{len(findings)} finding(s)" + (f"; missing evidence: {bad_evidence[:3]}" if bad_evidence else ""))
     cond("validator_signoff", not unsigned,
-         f"high+/critical findings without a validated verdict: {unsigned[:3]}" if unsigned
+         f"high+/critical findings without a confirmed/validated verdict: {unsigned[:3]}" if unsigned
          else "all high+ findings validated (validator sign-off)")
 
     # 7 — skim detection: honest depth arithmetic (auto-reopen = hard blocker)

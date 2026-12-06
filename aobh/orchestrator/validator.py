@@ -109,6 +109,126 @@ NEGATIVE_EVIDENCE = {
 }
 SCORE_FLOOR, SCORE_CEIL = 0, 100
 
+# ---------------------------------------------------------------------------
+# Stage 3 vocabulary — the five honest states a finding can be in, plus the
+# operational statuses the store already carries. Engine-derived ONLY: a
+# caller-declared flag can never move a finding to confirmed by itself.
+# ---------------------------------------------------------------------------
+STATUS_VOCABULARY = {
+    "observed":      "OBSERVED — recorded from traffic; nothing more is claimed yet",
+    "hypothesis":    "HYPOTHESIS — plausible and worth testing; not demonstrated",
+    "potential":     "POTENTIAL — meaningful evidence, kill tests outstanding",
+    "confirmed":     "CONFIRMED — raise-ready AND at least one evidence artifact "
+                     "verified on disk (existence + SHA-256 integrity)",
+    "inconclusive":  "INCONCLUSIVE — testing could not establish the claim either way",
+}
+FINDING_STATUSES = ("observed", "hypothesis", "potential", "confirmed", "inconclusive",
+                    # legacy / operational statuses kept for compatibility:
+                    "validated", "candidate", "watchlist", "killed", "duplicate", "raised")
+# legacy -> current mapping (documented, not hidden)
+LEGACY_STATUS_MAP = {"validated": "confirmed", "candidate": "potential", "watchlist": "inconclusive"}
+
+EVIDENCE_DIR_NAME = "evidence"
+
+
+def _sha256_file(p, max_bytes: int = 32 * 1024 * 1024) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(p, "rb") as fh:
+        while chunk := fh.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def verify_evidence_artifacts(evidence_refs: list, engagement_dir, bridge_call=None) -> dict:
+    """Check that evidence artifacts REALLY exist and record their integrity.
+
+    ``bridge_call(name, args) -> dict`` is the engine's bridge JSON caller (or
+    None when the bridge is not wired). Refs resolve in three classes:
+      * file-backed: a path under <engagement>/evidence/ (or an engagement-
+        relative path) — verified for existence, size and SHA-256;
+      * bridge-backed: ``proxy:<id>`` / ``agent:<id>`` / ``sitemap:<id>`` —
+        fetched through the bridge's get_response when reachable, hashed;
+      * bare labels: tried as <engagement>/evidence/<label>.json.
+
+    Returns {"artifacts": [...], "verified_count", "unverified_count"} — honest
+    per-ref results; nothing raises. CONFIRMED requires verified_count >= 1.
+    Originals are never modified — this reads, hashes and records only.
+    """
+    import os as _os
+    base = engagement_dir if hasattr(engagement_dir, "glob") else None
+    artifacts, verified = [], 0
+
+    def _record(ref: str, state: str, **extra):
+        nonlocal verified
+        rec = {"ref": str(ref)[:200], "state": state, **extra}
+        artifacts.append(rec)
+        if state == "verified":
+            verified += 1
+
+    for ref in (evidence_refs or [])[:50]:
+        r = str(ref).strip()
+        if not r:
+            continue
+        low = r.lower()
+        if low.startswith(("proxy:", "agent:", "sitemap:", "bridge:")):
+            # bridge-backed: only verifiable when the bridge answers
+            if bridge_call is None:
+                _record(r, "unverified_bridge_down", reason="bridge not wired to the validator")
+                continue
+            try:
+                ex = bridge_call("get_response", {"id": r.split(":", 1)[1]})
+                body = str((ex.get("data") or {}).get("response_body", ""))
+                if ex.get("ok") and body:
+                    import hashlib
+                    _record(r, "verified", sha256=hashlib.sha256(body.encode("utf-8")).hexdigest()[:32],
+                            source="bridge", bytes=len(body))
+                else:
+                    _record(r, "missing", reason="bridge returned no exchange for this id")
+            except Exception as e:
+                _record(r, "unverified_bridge_down", reason=f"{type(e).__name__}"[:80])
+            continue
+        # file-backed resolution
+        candidates = []
+        if base is not None:
+            candidates += [base / EVIDENCE_DIR_NAME / r, base / r,
+                           base / EVIDENCE_DIR_NAME / f"{r}.json"]
+        for cand in candidates:
+            try:
+                if cand.is_file() and _os.path.realpath(str(cand)).startswith(_os.path.realpath(str(base))):
+                    digest = _sha256_file(cand)
+                    _record(r, "verified", sha256=digest, bytes=cand.stat().st_size,
+                            path=f"evidence/{cand.name}", source="file")
+                    break
+            except (OSError, ValueError):
+                continue
+        else:
+            _record(r, "missing", reason="no such file under the engagement evidence dir")
+
+    return {"artifacts": artifacts, "verified_count": verified,
+            "unverified_count": sum(1 for a in artifacts if a["state"] != "verified")}
+
+
+def derive_status(score: int, verified_count: int, dup_verdict: str) -> tuple[str, str]:
+    """Engine-side status derivation (Stage 3). Returns (status, verdict).
+
+    The caller's declared evidence keys move the SCORE; only VERIFIED artifacts
+    (existence + hash) can move a finding to confirmed — self-attested evidence
+    alone caps out at potential."""
+    if dup_verdict == "local_duplicate":
+        return "duplicate", "duplicate of an existing finding — merge evidence, do not raise twice"
+    if score >= 90:
+        if verified_count >= 1:
+            return "confirmed", "raise-ready with verified evidence artifacts — proceed to raise_issue"
+        return ("potential",
+                "score is raise-ready but NO evidence artifact could be verified — attach "
+                "reproducible artifacts (evidence/ files or bridge ids) and re-run validate_finding")
+    if score >= 60:
+        return "potential", "meaningful evidence; complete the outstanding kill tests, then re-run validate_finding"
+    if score >= 30:
+        return "hypothesis", "plausible lead — test it, do not report it yet"
+    return "inconclusive", "testing did not establish the claim — record honestly and move on"
+
 
 def score_evidence(declared: list[str]) -> dict:
     """Score declared evidence keys (strings from POSITIVE/NEGATIVE tables)."""

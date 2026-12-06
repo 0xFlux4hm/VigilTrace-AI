@@ -142,12 +142,16 @@ def health_counters():
     return BridgeClient().health()["counters"]
 
 
-def test_real_java_bridge_serve_seam(serve, tmp_path):
+def test_real_java_bridge_serve_seam(serve, tmp_path, monkeypatch):
     """The whole seam in one run, in wire order: health → registry parity of intent → out-of-scope refusal
-    → add_to_scope → counted in-scope send → scripted tool failure → budget reconciliation → instance
-    awareness. Every assert speaks to the real Java process on the loopback socket."""
+    → unsigned scope-widening REFUSED by the Python gate → signed + approved scope.expansion flow opens
+    the registry (single-use nonce) → counted in-scope send → scripted tool failure → budget
+    reconciliation → instance awareness. Every assert speaks to the real Java process on the loopback."""
     from aobh.core.bridge import BridgeClient
     from aobh.tools import registry
+
+    monkeypatch.setenv("ATAP_ENGAGEMENT_DIR", str(tmp_path / "engagement"))
+    registry.reset()
 
     # ---- 1. BridgeClient().health(): ok + counters present, and the READY line named the real port
     env = BridgeClient().health()
@@ -179,12 +183,38 @@ def test_real_java_bridge_serve_seam(serve, tmp_path):
     assert after_refusal["requests_sent"] == before["requests_sent"], \
         f"a refused request must not land in requests_sent: {before} -> {after_refusal}"
 
-    # ---- 4. add_to_scope (provenance + bootstrap override), then exactly one in-scope send through
-    #         registry.dispatch: passes, carries the scripted marker, counted in requests_sent exactly once
-    added = registry.dispatch("add_to_scope", {"url_prefix": TARGET + "/",
+    # ---- 4. privileged scope expansion: unsigned bootstrap_override is refused by the PYTHON gate
+    #         before the bridge sees it; the signed + approved scope.expansion flow then widens the
+    #         registry through the REAL ScopeGuard — and the nonce is single-use
+    gated = registry.dispatch("add_to_scope", {"url_prefix": TARGET + "/",
                                                "added_from": "tests/test_integration.py",
                                                "bootstrap_override": True})
-    assert added.get("ok") is True, f"add_to_scope failed: {added}"
+    assert gated.get("ok") is False and gated.get("error") == "scope_expansion_not_authorized", \
+        f"unsigned bootstrap_override was not refused by the Python gate: {gated}"
+    from aobh.orchestrator.engine import MissionCore
+    from aobh.orchestrator.operator_auth import OperatorSigner
+    eng = tmp_path / "engagement"
+    mc = MissionCore(eng)
+    mc.mission_init(target=TARGET, authorization_reference="integration test scope")
+    op_signer = OperatorSigner.generate()
+    op_signer.publish(eng)
+    apr = mc.request_approval("integration scope widening", "scope.expansion",
+                              params={"url_prefix": TARGET + "/"})
+    approval = apr["data"]["approval"]
+    op_auth = op_signer.sign_auth(approval_id=approval["id"], approval_auth=approval["auth"])
+    decided = mc.mission_control(action="approve", approval_id=approval["id"], operator_auth=op_auth)
+    assert decided["data"]["approval"]["status"] == "approved", f"signed approval did not land: {decided}"
+    added = registry.dispatch("add_to_scope", {"url_prefix": TARGET + "/",
+                                               "added_from": "tests/test_integration.py (APR-001 signed)",
+                                               "bootstrap_override": True,
+                                               "operator_auth": op_auth})
+    assert added.get("ok") is True, f"signed add_to_scope failed: {added}"
+    replay = registry.dispatch("add_to_scope", {"url_prefix": TARGET + "/v2/",
+                                                "added_from": "nonce replay attempt",
+                                                "bootstrap_override": True,
+                                                "operator_auth": op_auth})
+    assert replay.get("ok") is False and replay.get("error") == "scope_expansion_unauthorized", \
+        f"the scope-expansion nonce was replayable: {replay}"
     after_scope = health_counters()
     sent = registry.dispatch("send_http_request", {"url": TARGET + "/marker", "note": "integration scripted send"})
     assert sent.get("ok") is True, f"in-scope send failed after add_to_scope: {sent}"
@@ -202,10 +232,21 @@ def test_real_java_bridge_serve_seam(serve, tmp_path):
     assert via_client.get("status_code") == 200 and MARKER in str(via_client.get("response_body")), \
         f"scripted 200 + marker missing via BridgeClient.request: {str(via_client)[:300]}"
 
-    # ---- 6. the scripted-failure tool: raise_issue always fails with the stable code + hint; the client
-    #         surfaces a tool-level ok:false envelope, not a transport error, not a raise
+    # ---- 6. raise_issue is a privilege boundary too: unsigned → refused by the gate; with a
+    #         VALIDATED finding id → the call reaches the bridge and hits the scripted tool failure,
+    #         surfaced as a stable tool-level ok:false envelope (not a transport error, not a raise)
+    unsigned_issue = registry.dispatch("raise_issue", {"title": "T", "severity": "high",
+                                                       "confidence": "firm", "url": TARGET + "/",
+                                                       "description": "no validated finding"})
+    assert unsigned_issue.get("ok") is False and unsigned_issue.get("error") == "issue_requires_validated_finding", \
+        f"unsigned raise_issue was not refused: {unsigned_issue}"
+    mc.store.add_finding({"title": "Scripted-failure finding", "url": TARGET + "/",
+                          "vuln_class": "access_control", "severity": "high",
+                          "status": "validated", "validation": {"score": 95}})
+    fid = mc.store.findings()[-1]["id"]
     failed = registry.dispatch("raise_issue", {"title": "T", "severity": "high", "confidence": "firm",
-                                               "url": TARGET + "/", "description": "integration scripted failure"})
+                                               "url": TARGET + "/", "description": "integration scripted failure",
+                                               "validated_finding_id": fid})
     assert failed.get("ok") is False and failed.get("error") == SCRIPTED_ERROR, \
         f"expected the scripted tool failure envelope, got: {failed}"
     assert isinstance(failed.get("hint"), str) and failed["hint"], \

@@ -58,6 +58,8 @@ from aobh.orchestrator.coverage import (CLASS_NAMES, CLASS_WEIGHTS, COVERAGE_CLA
                                         COVERAGE_STATES, CoverageMatrix)
 from aobh.orchestrator.dag import PRIORITIES, TASK_PLAYBOOKS, TASK_STATUSES, TaskQueue
 from aobh.orchestrator.memory import MEMORY_KINDS, TargetMemory
+from aobh.orchestrator.operator_auth import (OP_APPROVE, OP_BUDGET_UPDATE, OP_PAUSE_RESOLVE,
+                                             OperatorAuthority, attach_challenge)
 from aobh.orchestrator.phases import PHASES
 from aobh.orchestrator.store import MissionStore, MissionStoreError, _now
 import aobh.orchestrator.validator as validator
@@ -90,6 +92,9 @@ class MissionCore:
         self.budget = BudgetGovernor(self.store)
         self.approvals = ApprovalGate(self.store)
         self.memory = TargetMemory(self.store)
+        # cryptographic operator authority (Stage 2): verify Ed25519-signed
+        # operator authorizations for privileged actions; the agent cannot mint them
+        self.operator = OperatorAuthority(self.store.dir)
 
     # ---------------- internal plumbing ----------------
 
@@ -122,6 +127,19 @@ class MissionCore:
         except Exception:
             pass
         return None
+
+    def _bridge_json_call(self, name: str, args: dict) -> dict:
+        """Minimal bridge JSON caller for evidence verification (validator) —
+        returns {"ok", "data"} or {"ok": False}; never raises."""
+        try:
+            req = urllib.request.Request(
+                f"{BRIDGE}/tools/{name}",
+                data=json.dumps(args).encode("utf-8"),
+                headers={**BRIDGE_HDRS, "Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return {"ok": resp.status < 400, "data": json.loads(resp.read().decode())}
+        except Exception:
+            return {"ok": False, "data": {}}
 
     def _scanner_issues(self, url_prefix: str, limit: int = 10) -> dict:
         try:
@@ -198,7 +216,52 @@ class MissionCore:
         return self.approvals.approval_for_task(task_id)
 
     def _auto_request_approval(self, task: dict) -> dict:
-        return self.approvals.auto_request_approval(task)
+        apr = self.approvals.auto_request_approval(task)
+        return self._attach_challenge(apr, operation="approval.approve",
+                                      permission=str(task["type"]))
+
+    def _attach_challenge(self, apr: dict, operation: str = "approval.approve",
+                          permission: str | None = None, target: str | None = None) -> dict:
+        """Stamp the (public) operator challenge onto an approval record. The
+        challenge binds mission ID, approval ID, operation, target, permission,
+        engagement and expiry; the SIGNATURE is produced only by the operator's
+        dashboard — the agent sees the challenge, never the private key."""
+        doc = self.store.mission()
+        mission_id = (doc or {}).get("mission_id", "")
+        target = target or (doc or {}).get("target", "")
+        perm = permission if permission is not None else str(apr.get("action", ""))
+        stamped = attach_challenge(apr, self.store.dir, mission_id, target,
+                                   operation=operation, permission=perm)
+        try:
+            return self.store.update_approval(stamped["id"], auth=stamped["auth"])
+        except MissionStoreError:
+            return stamped
+
+    def _require_operator_auth(self, auth: dict | None, expected: dict, started: float,
+                               tool: str, args: dict, consume: bool = True) -> dict:
+        """Verify a privileged-action authorization. PermissionError → MissionError
+        with an honest hint (the agent is told HOW the operator authorizes, never
+        given a way around it). The nonce is consumed here unless ``consume=False``
+        (scope.expansion challenges are consumed later, at the actual
+        add_to_scope call). Callers commit the privileged action only when this
+        returns."""
+        try:
+            verdict = self.operator.verify(auth, expected)
+            if consume:
+                self.operator.consume_nonce(auth["nonce"])
+        except PermissionError as e:
+            self._audit(tool, args, False, started)
+            raise MissionError(str(e),
+                               "Request the operator's signature in Mission Control "
+                               "(LLM Providers view → Operator authorization, or the approval's "
+                               "Approve button) and pass the returned operator_auth document. "
+                               "Other authorized tasks can continue meanwhile — a block is a "
+                               "reroute, never a halt.")
+        return verdict
+
+    def _operator_target(self) -> str:
+        doc = self.store.mission()
+        return (doc or {}).get("target", "")
 
     # ---------------- coverage read-side (coverage.py) ----------------
 
@@ -292,7 +355,9 @@ class MissionCore:
             fs = self.store.findings()
             data["findings"] = {"count": len(fs),
                                 "by_status": {s: sum(1 for f in fs if f.get("status") == s)
-                                              for s in ("validated", "candidate", "watchlist",
+                                              for s in ("confirmed", "potential", "hypothesis",
+                                                        "observed", "inconclusive",
+                                                        "validated", "candidate", "watchlist",
                                                         "duplicate", "killed", "raised")},
                                 "top": [{"id": f["id"], "title": f["title"], "score": f.get("validation", {}).get("score"),
                                          "triage": f.get("validation", {}).get("triage")} for f in fs[-5:]]}
@@ -320,7 +385,8 @@ class MissionCore:
     def mission_control(self, action: str, reason: str = "", operator_reference: str = "",
                         budget: dict | None = None, phase: str = "", approval_id: str = "",
                         force: bool = False, note: str = "", level: str = "", subject: str = "",
-                        body: str = "", requires_ack: bool = False) -> dict:
+                        body: str = "", requires_ack: bool = False,
+                        operator_auth: dict | None = None) -> dict:
         started = time.time()
         doc = self._active()
         tasks = self._recompute()
@@ -344,7 +410,23 @@ class MissionCore:
             out.update({"status": "active"})
 
         elif action == "resolve_pause":
-            if not operator_reference:
+            hard = [r for r in doc.get("pause_reasons", [])
+                    if r.get("hard") and not r.get("resolved_at")]
+            if hard:
+                # hard pauses (scope_drift / target_down) are a privilege boundary:
+                # only a signature-verified operator lifts them — never the agent
+                if not operator_reference:
+                    self._audit("mission_control", {"action": action}, False, started)
+                    raise MissionError("resolve_pause for a HARD pause requires operator_reference",
+                                       "Cite the operator's statement (who confirmed scope/target, when).")
+                self._require_operator_auth(
+                    operator_auth,
+                    {"mission_id": doc["mission_id"], "approval_id": "HARD-PAUSE",
+                     "operation": "pause.resolve",
+                     "target": ",".join(sorted(r["id"] for r in hard)),
+                     "permission": "hard_pause", "engagement": self.store.dir.name},
+                    started, "mission_control", {"action": action})
+            elif not operator_reference:
                 self._audit("mission_control", {"action": action}, False, started)
                 raise MissionError("resolve_pause requires operator_reference",
                                    "Cite the operator's statement (who confirmed scope/target, when).")
@@ -384,7 +466,7 @@ class MissionCore:
             verdict = self._budget_verdict()
             summary = {"at": _now(), "reason": reason[:300], "note": note[:300],
                        "findings": {"total": len(fs),
-                                    "validated": sum(1 for f in fs if f.get("status") == "validated")},
+                                    "validated": sum(1 for f in fs if f.get("status") in ("confirmed", "validated"))},
                        "budget_used": {r["budget"]: r["used"] for r in verdict["rows"]}}
             doc = self.store.update_mission(status="ended", end_summary=summary)
             self.store.append("notifications", {"level": "info", "requires_ack": False,
@@ -412,6 +494,7 @@ class MissionCore:
                 raise MissionError("budget changes require operator_reference",
                                    "Only the operator raises caps — cite their statement verbatim (§13.6).")
             budgets = dict(doc["budgets"])
+            increasing = []
             for k, v in (budget or {}).items():
                 if k not in budgets:
                     self._audit("mission_control", {"action": action}, False, started)
@@ -419,7 +502,20 @@ class MissionCore:
                 if not isinstance(v, (int, float)) or v <= 0:
                     self._audit("mission_control", {"action": action}, False, started)
                     raise MissionError(f"budget {k} must be a positive number", "")
+                if v > budgets[k]:
+                    increasing.append(k)
                 budgets[k] = v
+            if increasing:
+                # raising caps extends the agent's authority — a privilege boundary:
+                # signature-verified operator only; lowering caps stays self-serve
+                self._require_operator_auth(
+                    operator_auth,
+                    {"mission_id": doc["mission_id"], "approval_id": "BUDGET",
+                     "operation": "budget.update",
+                     "target": self._operator_target(),
+                     "permission": ",".join(sorted(increasing)),
+                     "engagement": self.store.dir.name},
+                    started, "mission_control", {"action": action})
             doc = self.store.update_mission(budgets=budgets)
             self.store.append("notifications", {"level": "info", "requires_ack": False,
                                                 "subject": "Budget updated by operator",
@@ -427,11 +523,39 @@ class MissionCore:
             out.update({"budgets": budgets})
 
         elif action == "approve":
-            if not (approval_id and operator_reference):
+            if not approval_id:
                 self._audit("mission_control", {"action": action}, False, started)
-                raise MissionError("approve requires approval_id + operator_reference", "")
+                raise MissionError("approve requires approval_id + operator_authorization", "")
+            # PRIVILEGE BOUNDARY: the agent cannot approve its own privileged
+            # actions. The approval record carries a challenge (mission, target,
+            # permission, engagement, expiry, nonce); executing approve demands an
+            # Ed25519 signature over that binding — producible only by the
+            # operator's dashboard, which holds the private key in memory.
+            apr_rec = next((a for a in self.store.approvals() if a["id"] == approval_id), None)
+            if apr_rec is None:
+                self._audit("mission_control", {"action": action}, False, started)
+                raise MissionError(f"unknown approval id {approval_id}", "")
+            if apr_rec.get("status") == "denied":
+                self._audit("mission_control", {"action": action}, False, started)
+                raise MissionError(f"approval {approval_id} was denied — decisions are final",
+                                   "Re-request with request_approval if the situation changed.")
+            expected = dict(apr_rec.get("auth") or {})
+            if not expected:
+                expected = {"mission_id": self.store.mission().get("mission_id", ""),
+                            "approval_id": approval_id, "operation": "approval.approve",
+                            "target": self._operator_target(),
+                            "permission": str(apr_rec.get("action", "")),
+                            "engagement": self.store.dir.name}
+            scope_expansion = apr_rec.get("action") == "scope.expansion"
+            # scope.expansion signatures are consumed by the registry gate at the
+            # actual add_to_scope call — approve only verifies and records them
+            verdict = self._require_operator_auth(operator_auth, expected,
+                                                  started, "mission_control", {"action": action},
+                                                  consume=not scope_expansion)
             apr = self.store.update_approval(approval_id, status="approved", decided_at=_now(),
-                                             decided_by=operator_reference[:200], note=note[:300])
+                                             decided_by=f"operator (Ed25519 verified · {verdict['sig_fingerprint']})",
+                                             note=note[:300],
+                                             auth_sig=str(operator_auth.get("sig", "")) if scope_expansion else apr_rec.get("auth_sig", ""))
             if apr.get("block_task_id"):
                 try:
                     self.store.update_task(apr["block_task_id"], status="queued")
@@ -441,6 +565,7 @@ class MissionCore:
             out.update({"approval": apr})
 
         elif action == "deny":
+            # deny is fail-safe (conservative) — it needs no proof of humanity
             if not (approval_id and operator_reference):
                 self._audit("mission_control", {"action": action}, False, started)
                 raise MissionError("deny requires approval_id + operator_reference", "")
@@ -783,14 +908,17 @@ class MissionCore:
             {"url": finding["url"], "vuln_class": cls, "param": finding.get("param", "")},
             self.store.findings())
         scanner = self._scanner_issues(finding["url"].split("?")[0])
+        # Stage 3: evidence artifacts are VERIFIED, not taken on faith — a
+        # caller-declared flag can never confirm a finding by itself
+        evidence_ver = validator.verify_evidence_artifacts(
+            finding.get("evidence_refs", []), self.store.dir, bridge_call=self._bridge_json_call)
         if dup["verdict"] == "local_duplicate":
-            status, verdict = "duplicate", "duplicate of an existing finding — do not raise twice"
-        elif scoring["triage"] == "validated":
-            status, verdict = "validated", "evidence raise-ready — proceed to raise_issue (provenance agent-validated)"
-        elif scoring["triage"] == "needs_more_validation":
-            status, verdict = "candidate", "complete the outstanding kill tests, then re-run validate_finding"
+            status = "duplicate"
+            verdict = "duplicate of an existing finding — merge evidence, do not raise twice"
         else:
-            status, verdict = "watchlist", "below the raise bar — keep on watchlist, do not raise"
+            status, verdict = validator.derive_status(scoring["score"],
+                                                      evidence_ver["verified_count"],
+                                                      dup["verdict"])
         f = self.store.add_finding({
             "title": finding["title"], "url": finding["url"], "vuln_class": cls,
             "param": finding.get("param", ""), "severity": finding.get("severity", ""),
@@ -799,13 +927,16 @@ class MissionCore:
             "evidence_refs": finding.get("evidence_refs", []),
             "notes": finding.get("notes", "")[:500],
             "validation": {"score": scoring["score"], "triage": scoring["triage"],
+                           "status": status,
                            "breakdown": scoring["breakdown"],
-                           "outstanding_kill_tests": outstanding},
+                           "outstanding_kill_tests": outstanding,
+                           "evidence_artifacts": evidence_ver["artifacts"],
+                           "verified_count": evidence_ver["verified_count"]},
             "dup_check": dup, "scanner_crosscheck": {"reachable": scanner["reachable"],
                                                      "issues": scanner["issues"][:5]},
         })
         spawned = []
-        if spawn_validation_tasks and status == "candidate" and outstanding:
+        if spawn_validation_tasks and status in ("potential", "hypothesis") and outstanding:
             t = self.store.add_task({
                 "type": "validate_step", "priority": 1, "tier": 2,
                 "title": f"Kill tests for {f['id']} ({cls}): {len(outstanding)} outstanding",
@@ -819,6 +950,10 @@ class MissionCore:
                 "breakdown": scoring["breakdown"], "unknown_keys": scoring["unknown_keys"],
                 "outstanding_kill_tests": outstanding, "dup_check": dup,
                 "scanner_crosscheck": scanner, "status": status, "verdict": verdict,
+                "evidence_verification": {"verified_count": evidence_ver["verified_count"],
+                                          "unverified_count": evidence_ver["unverified_count"],
+                                          "artifacts": evidence_ver["artifacts"]},
+                "status_vocabulary": validator.STATUS_VOCABULARY,
                 "validation_task": spawned[0] if spawned else None}}
 
     # =================================================================
@@ -848,6 +983,14 @@ class MissionCore:
         apr = self.store.add_approval({
             "title": title[:200], "action": action[:100], "risk_tier": int(risk_tier),
             "params": params or {}, "context": context[:300], "block_task_id": block_task_id or None})
+        if action == "scope.expansion" and (params or {}).get("url_prefix"):
+            # scope expansion challenges bind the PREFIX itself — the signature is
+            # consumed by the registry gate on the actual add_to_scope call
+            apr = self._attach_challenge(apr, operation="scope.expansion",
+                                         permission="bootstrap_override",
+                                         target=str(params["url_prefix"]))
+        else:
+            apr = self._attach_challenge(apr)
         if block_task_id:
             try:
                 self.store.update_task(block_task_id, status="pending_approval",

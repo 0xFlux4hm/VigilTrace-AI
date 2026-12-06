@@ -36,6 +36,7 @@ import sys
 import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import urlparse
 
 # repo root, resolved dynamically (never hardcode an absolute checkout path)
@@ -134,6 +135,19 @@ def test_orchestrator_end_to_end():
                         authorization_reference="scope.md — user statement 2026-11-26",
                         program_url="https://example.com/program",
                         budgets={"max_requests": 600})
+    # Stage 2: the operator's Ed25519 key — simulate the dashboard publishing it
+    from aobh.orchestrator.operator_auth import OperatorSigner
+    op_signer = OperatorSigner.generate()
+    op_signer.publish(ENG)
+
+    def op_sign(**binding):
+        binding.setdefault("target", "https://api.example.com")
+        return op_signer.sign_auth(mission_id=mc.store.mission()["mission_id"],
+                                   engagement=Path(ENG).name, **binding)
+
+    def op_sign_challenge(apr):
+        return op_signer.sign_auth(approval_id=apr["id"], approval_auth=apr["auth"])
+
     d = r["data"]
     check("init ok + mission id", d["mission"]["mission_id"].startswith("M-"))
     check("init budgets applied", d["mission"]["budgets"]["max_requests"] == 600)
@@ -211,9 +225,13 @@ def test_orchestrator_end_to_end():
     check("tier-3 auto-gated (not returned)", all(t["id"] != t3 for t in nxt["tasks"]))
     apr = [a for a in mc.store.approvals() if a.get("block_task_id") == t3]
     check("approval auto-created", len(apr) == 1 and apr[0]["status"] == "pending")
-    expect_error("approve without operator_reference refused",
-                 lambda: mc.mission_control(action="approve", approval_id=apr[0]["id"]), "operator_reference")
+    check("approval carries operator challenge", bool(apr[0].get("auth", {}).get("nonce")))
+    expect_error("approve without operator signature refused",
+                 lambda: mc.mission_control(action="approve", approval_id=apr[0]["id"],
+                                            operator_reference="trust me, I'm the operator"),
+                 "operator_authorization required")
     mc.mission_control(action="approve", approval_id=apr[0]["id"],
+                       operator_auth=op_sign_challenge(apr[0]),
                        operator_reference="operator slack message 2026-11-26 14:00 UTC")
     check("approved task back to ready", mc.store.get_task(t3)["status"] == "ready")
     nxt = mc.task_next()["data"]
@@ -251,9 +269,15 @@ def test_orchestrator_end_to_end():
           any(t["type"] == "report_section" for t in mc.store.tasks() if t["status"] == "running"))
     expect_error("budget raise without operator_reference refused",
                  lambda: mc.mission_control(action="budget", budget={"max_requests": 1200}), "operator_reference")
+    expect_error("budget raise without signature refused",
+                 lambda: mc.mission_control(action="budget", budget={"max_requests": 1200},
+                                            operator_reference="operator email 2026-11-26"),
+                 "operator_authorization required")
     mc.mission_control(action="budget", budget={"max_requests": 1200},
-                       operator_reference="operator email 2026-11-26: one more pass on orders API")
-    check("budget raised with reference", mc.budget_status()["data"]["verdict"] != "exhausted")
+                       operator_reference="operator email 2026-11-26: one more pass on orders API",
+                       operator_auth=op_sign(approval_id="BUDGET", operation="budget.update",
+                                             permission="max_requests"))
+    check("budget raised with signature", mc.budget_status()["data"]["verdict"] != "exhausted")
     check("budget change notification", any("Budget updated by operator" in n["subject"]
                                             for n in mc.store.read_jsonl("notifications")))
 
@@ -313,15 +337,25 @@ def test_orchestrator_end_to_end():
                  lambda: mc.mission_control(action="resume"), "hard pause")
     expect_error("resolve_pause without operator_reference refused",
                  lambda: mc.mission_control(action="resolve_pause"), "operator_reference")
+    expect_error("hard pause without signature refused",
+                 lambda: mc.mission_control(action="resolve_pause",
+                                            operator_reference="operator confirmed internal.example.com is OUT of scope"),
+                 "operator_authorization required")
     r = mc.mission_control(action="resolve_pause",
-                           operator_reference="operator confirmed internal.example.com is OUT of scope; stay on api.")
+                           operator_reference="operator confirmed internal.example.com is OUT of scope; stay on api.",
+                           operator_auth=op_sign(approval_id="HARD-PAUSE", operation="pause.resolve",
+                                                 permission="hard_pause",
+                                                 target=",".join(sorted(rr["id"] for rr in mc._unresolved_hard(mc.store.mission())))))
     check("resolve_pause clears hard pause", r["data"]["status"] == "active")
     check("pause decision notification", any("Pause resolved" in n["subject"]
                                              for n in mc.store.read_jsonl("notifications")))
     mc.event_emit(type="target_down", payload={"detail": "connection refused storm"})
     check("target_down pauses again", mc.mission_status()["data"]["mission"]["status"] == "paused")
     r = mc.mission_control(action="resolve_pause", reason="target_down",
-                           operator_reference="operator: target back up 15:10 UTC")
+                           operator_reference="operator: target back up 15:10 UTC",
+                           operator_auth=op_sign(approval_id="HARD-PAUSE", operation="pause.resolve",
+                                                 permission="hard_pause",
+                                                 target=",".join(sorted(rr["id"] for rr in mc._unresolved_hard(mc.store.mission())))))
     check("resolve by type works", r["data"]["status"] == "active")
     r = mc.event_emit(type="new_surface", payload={"url": "https://api.example.com/v3/"})
     check("new_surface spawns coverage_seed",
@@ -371,7 +405,8 @@ def test_orchestrator_end_to_end():
         "title": "Reflected XSS in orders search sort param", "url": "https://api.example.com/v2/orders",
         "vuln_class": "xss", "param": "sort", "severity": "medium",
         "evidence_keys": ["single_observation_only", "mechanism_unclear"]})["data"]
-    check("weak candidate → watchlist", r["triage"] == "watchlist" and r["status"] == "watchlist")
+    check("weak finding → inconclusive (honest vocabulary)",
+          r["triage"] == "watchlist" and r["status"] == "inconclusive")
     r = mc.validate_finding(finding={
         "title": "IDOR: cross-account order read via orderId", "url": "https://api.example.com/v2/orders/1042",
         "vuln_class": "access_control", "param": "orderId", "severity": "high",
@@ -379,15 +414,35 @@ def test_orchestrator_end_to_end():
                           "evidence_pairs_attached", "mechanism_understood"],
         "evidence_refs": ["a-17", "a-21"]})["data"]
     check("strong candidate scores 75", r["score"] == 75)
-    check("candidate triage + kill-test task spawned", r["triage"] == "needs_more_validation"
+    check("potential triage + kill-test task spawned", r["triage"] == "needs_more_validation"
+          and r["status"] == "potential"
           and r["validation_task"] and mc.store.get_task(r["validation_task"])["type"] == "validate_step")
+    check("unverifiable evidence refs reported honestly",
+          r["evidence_verification"]["unverified_count"] == 2)
     check("outstanding kill tests listed", any(t["id"] == "fresh-session" for t in r["outstanding_kill_tests"]))
     r = mc.validate_finding(finding={
         "title": "Session token remains valid after logout", "url": "https://api.example.com/v2/logout",
         "vuln_class": "auth_session", "param": "token", "severity": "high",
         "evidence_keys": ["differential_pair", "deterministic_repro_x2", "oob_interaction",
                           "server_side_effect", "evidence_pairs_attached", "mechanism_understood"]})["data"]
-    check("raise-ready at 100", r["score"] == 100 and r["triage"] == "validated" and r["status"] == "validated")
+    check("100 without verified artifacts stays POTENTIAL (no self-confirming)",
+          r["score"] == 100 and r["triage"] == "validated" and r["status"] == "potential"
+          and "verified" in r["verdict"])
+    evdir = Path(ENG) / "evidence"
+    evdir.mkdir(exist_ok=True)
+    (evdir / "logout-repro.json").write_text(json.dumps(
+        {"step": "logout → reuse old token from cold session", "result": "200 /v2/profile as userA"},
+        indent=1))
+    r2 = mc.validate_finding(finding={
+        "title": "Session token valid after logout (artifact-backed)",
+        "url": "https://api.example.com/v2/logout-repro",
+        "vuln_class": "auth_session", "param": "remember_me", "severity": "high",
+        "evidence_keys": ["differential_pair", "deterministic_repro_x2", "oob_interaction",
+                          "server_side_effect", "evidence_pairs_attached", "mechanism_understood"],
+        "evidence_refs": ["logout-repro.json"]})["data"]
+    check("CONFIRMED only with a verified artifact",
+          r2["status"] == "confirmed" and r2["evidence_verification"]["verified_count"] == 1
+          and r2["evidence_verification"]["artifacts"][0]["sha256"])
     r = mc.validate_finding(finding={
         "title": "IDOR again same endpoint", "url": "https://api.example.com/v2/orders/9999",
         "vuln_class": "access_control", "param": "orderId",
