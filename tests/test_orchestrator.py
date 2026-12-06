@@ -95,6 +95,16 @@ serve(StubBridge, STUB_PORT)
 
 from aobh.orchestrator.store import MissionStore          # noqa: E402
 from aobh.orchestrator.engine import MissionCore, MissionError  # noqa: E402
+from aobh.orchestrator import engine as _engine           # noqa: E402
+
+# engine.bakes BRIDGE/BRIDGE_HDRS at import time from the env above — but another test
+# module may have already imported aobh.orchestrator (its package __init__ pulls engine in)
+# BEFORE this module's os.environ lines ran. Sync the baked constants to the env this
+# module set, so the e2e is immune to import order (same mechanism the integration suite
+# uses when it monkeypatches engine.BRIDGE).
+_engine.BRIDGE = os.environ["BURP_BRIDGE_URL"]
+_engine.BRIDGE_HDRS = {"Authorization": "Bearer " + os.environ["BURP_BRIDGE_TOKEN"]}
+
 from aobh.orchestrator.validator import score_evidence    # noqa: E402
 from aobh.orchestrator.tools import register              # noqa: E402
 

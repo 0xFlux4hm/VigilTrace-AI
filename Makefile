@@ -1,6 +1,6 @@
 PY ?= python3
 
-.PHONY: install test server-smoke build-extension docs ingest smoke daemon doctor zip clean
+.PHONY: install test server-smoke build-extension docs ingest smoke daemon doctor dashboard zip clean
 
 install:
 	$(PY) -m pip install -e ".[dev]"
@@ -29,7 +29,11 @@ smoke:
 doctor:
 	$(PY) -m aobh.tools.cli doctor
 
+dashboard:
+	$(PY) -m aobh.dashboard --engagement $(ENGAGEMENT) --port $(DASH_PORT)
+
 ENGAGEMENT ?= .engagement
+DASH_PORT ?= 8391
 
 zip:
 	cd .. && zip -rq aobh-1.0.0.zip aobh -x "aobh/extension/build/*" "aobh/extension/.deps/*" "aobh/extension/target/*" "aobh/**/__pycache__/*" "aobh/.pytest_cache/*" "aobh/*.egg-info/*" "aobh/.git/*" && ls -la aobh-1.0.0.zip

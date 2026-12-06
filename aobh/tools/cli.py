@@ -138,6 +138,10 @@ def main(argv: list[str] | None = None) -> int:
     ip.add_argument("--index", default="")
     sub.add_parser("smoke", help="offline end-to-end smoke (no Burp needed)")
     sub.add_parser("doctor", help="config summary + bridge health")
+    dp = sub.add_parser("dashboard", help="serve Mission Control (live dashboard of agent state)")
+    dp.add_argument("--engagement", default=None, help="engagement dir (default: ATAP_ENGAGEMENT_DIR or ./engagement)")
+    dp.add_argument("--host", default="127.0.0.1")
+    dp.add_argument("--port", type=int, default=8391)
 
     a = ap.parse_args(argv)
     if a.cmd == "serve":
@@ -149,6 +153,12 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_ingest(a.csv or str(default_csv), a.index)
     if a.cmd == "smoke":
         return run_smoke()
+    if a.cmd == "dashboard":
+        from aobh.dashboard.server import serve
+        from aobh.core.config import get_config
+        engagement = a.engagement or str(get_config().engagement_dir)
+        serve(engagement, host=a.host, port=a.port)
+        return 0
     return _cmd_doctor()
 
 

@@ -50,7 +50,8 @@ agent (.opencode/agents/orchestrator.md) ──stdio MCP── aobh.tools.server
 | `docs/` | 01 system prompt · 02 tool index (generated) · 03 implementation notes · 04 architecture · bridge protocol · **IMPLEMENTATION.md** (runtime, sequences, OOB infra, Layer 12/13/14/15, veteran playbook) |
 | `examples/` | sample mission brief + **full Layer 6–12 mission template** + scope authorization file |
 | `scripts/` | gen_docs, ingest, smoke |
-| `tests/` | pytest suite (33 tests; the ported harnesses carry 163 in-suite checks) |
+| `aobh/dashboard/` | **Mission Control** — live HTTP dashboard projecting every agent subsystem's state (`state.py` snapshot, `page.py`, stdlib `server.py`) |
+| `tests/` | pytest suite (88 tests; the ported harnesses carry 163 in-suite checks) |
 
 ## Quickstart
 
@@ -59,6 +60,7 @@ make install                      # pip install -e ".[dev]"
 make build-extension              # JDK17: python3 extension/build.py --test  → 76-check self-test in 3 modes
 make docs && make ingest          # regenerate docs/02-tools.md, rebuild the RAG index
 make smoke                        # offline end-to-end smoke (no Burp needed)
+make dashboard                    # Mission Control — http://127.0.0.1:8391 (live agent view)
 ```
 1. **Load the jar in Burp**: Extensions → add `extension/build/burp-agent-bridge.jar` → *AI Agent Bridge* tab → **Generate token** (≥16 chars) → **Apply and restart bridge**. Without a token the bridge stays off. The tab answers "is it working?" on its own: a color-coded RUNNING/NOT RUNNING state, **Copy setup commands** (the exact `BURP_BRIDGE_URL`/`BURP_BRIDGE_TOKEN` lines for the next step), a **Test connection** button that probes `GET /health` with the active token, and a live tail of the last 10 bridge requests.
 2. **Configure the environment** (`cp .env.example .env`, or paste what **Copy setup commands** gave you): `BURP_BRIDGE_URL`, `BURP_BRIDGE_TOKEN`, `ATAP_ENGAGEMENT_DIR`, budgets, optional solver-service key (unset = human strategies only).
@@ -88,14 +90,28 @@ make smoke                        # offline end-to-end smoke (no Burp needed)
    any selected target with `/rev` (Layer 15: JS mining, source-map recovery,
    budgeted API probes → app model).
 
+## Mission Control (dashboard)
+
+`make dashboard` (or `aobh dashboard`, default `http://127.0.0.1:8391`) serves a single dark
+page that projects **everything the agent has**, straight from the engagement dir: mission
+phase and session, budget burn (requests / fuzz / tool_calls / session_minutes with warn/red
+flags), the 8 bridge counters (live `GET /health` when Burp is up, mission counters otherwise —
+the panel chip says which), the engine event feed (`events.jsonl`, `notifications.jsonl`,
+checkpoints, daemon log), findings by severity, the approval queue with one-click Approve/Deny
+that writes the same `approvals.json` the engine reads, OOB interactions, the novelty pipeline,
+coverage, WAF/CAPTCHA/tamper perimeter notes, ATAP accounts and caught mail, the REV layer,
+daemon queue + kill switch, the 72-tool registry, and RAG/report counters. Sources that are
+absent are listed as `degraded` per page load — the dashboard never invents state. Loopback-only
+by default (`--host` to change); approval decisions are accepted from loopback only.
+
 ## Tests
 
 ```bash
-make test                         # 84 pytest tests — orchestrator, atap, waf+captcha,
+make test                         # 88 pytest tests — orchestrator, atap, waf+captcha,
                                   #  daemon/novelty/veteran/rev suites, manifest↔registry↔FastMCP
                                   #  contract, cross-language bridge e2e (real Java server vs real
                                   #  Python client; auto-builds the jar when it is missing)
-python3 extension/build.py --test # extension self-test, 4 modes, no Burp needed
+python3 extension/build.py --test # extension self-test, 3 modes, no Burp needed
 java -jar extension/build/burp-agent-bridge.jar --serve --port 8799 --token <16+ chars>
                                   # run the bridge outside Burp (fake gateway) for the e2e/dev loop
 ```
