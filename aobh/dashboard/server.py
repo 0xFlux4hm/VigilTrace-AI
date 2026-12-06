@@ -43,10 +43,11 @@ from aobh.dashboard.freellm import status as freellm_status
 from aobh.dashboard.page import PAGE_TEMPLATE
 from aobh.orchestrator.operator_auth import OperatorSigner
 from aobh.dashboard.state import snapshot
-from aobh.orchestrator.store import MissionStore
+from aobh.orchestrator.store import MissionStore, MissionStoreError
 from aobh.terminal.manager import TerminalError, TerminalManager
-from aobh.terminal.security import (MAX_EVENTS_TAIL, MAX_INPUT_CHUNK, is_loopback,
-                                    new_token, origin_allowed, redact)
+from aobh.terminal.security import (MAX_EVENTS_TAIL, MAX_INPUT_CHUNK, browser_write_content_type,
+                                    host_pinned, is_loopback, new_token, origin_allowed, redact,
+                                    request_token, same_origin_write)
 from aobh.terminal.shell_detection import default_shell_id, detect_shells
 from aobh.terminal.websocket import ConnectionClosed, WebSocketConnection, accept_key
 
@@ -106,13 +107,49 @@ def make_handler(engagement_dir: Path, bridge_client=None, token: str | None = N
             html = (PAGE_TEMPLATE
                     .replace("__BOOTSTRAP__", json.dumps(boot, ensure_ascii=False))
                     .replace("__TOKEN__", token))
-            self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
+            # CSP: our own page + the xterm CDN only; framed embedding refused.
+            self._send(200, html.encode("utf-8"), "text/html; charset=utf-8", extra={
+                "Content-Security-Policy": ("default-src 'self'; "
+                                            "script-src 'self' https://cdn.jsdelivr.net; "
+                                            "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+                                            "connect-src 'self' ws: wss:; "
+                                            "frame-ancestors 'none'; base-uri 'self'"),
+                "X-Frame-Options": "DENY",
+                "Referrer-Policy": "no-referrer"})
 
         # ---------------- HTTP ----------------
+        def _guard(self, write: bool) -> dict | None:
+            """Every request passes: (1) Host pinning — kills DNS rebinding;
+            (2) non-loopback peers need the token on EVERY route (the page HTML
+            itself is never served to an unauthenticated remote client, so the
+            token is never exposed in remotely readable HTML);
+            (3) browser-performed POSTs must be same-origin + declared JSON."""
+            if not host_pinned(self.headers.get("Host")):
+                return {"code": 403, "body": {"ok": False, "error": "bad_host",
+                        "hint": "Host header must be the loopback literal this server binds "
+                                "(DNS rebinding is refused)"}}
+            peer = self._peer()
+            if not is_loopback(peer):
+                params = dict(p.split("=", 1) for p in self.path.partition("?")[2].split("&") if "=" in p)
+                if not request_token(self.headers, params, token):
+                    return {"code": 401, "body": {"ok": False, "error": "unauthorized",
+                            "hint": "remote access requires the server token (X-AOBH-Token header)"}}
+            if write and is_loopback(peer):
+                if not same_origin_write(self.headers):
+                    return {"code": 403, "body": {"ok": False, "error": "cross_site_write_refused",
+                            "hint": "browser writes must be same-origin (Origin/Sec-Fetch-Site check)"}}
+                if self.command == "POST" and not browser_write_content_type(self.headers):
+                    return {"code": 415, "body": {"ok": False, "error": "unsupported_media_type",
+                            "hint": "browser writes must declare Content-Type: application/json"}}
+            return None
+
         def do_GET(self) -> None:
             path, _, query = self.path.partition("?")
             path = path.split("?", 1)[0]
             params = dict(p.split("=", 1) for p in query.split("&") if "=" in p)
+            guard = self._guard(write=False)
+            if guard:
+                return self._json(guard["code"], guard["body"])
             if (self.headers.get("Upgrade") or "").lower() == "websocket":
                 return self._ws_upgrade(path, params)
             if path == "/":
@@ -156,9 +193,9 @@ def make_handler(engagement_dir: Path, bridge_client=None, token: str | None = N
 
         def do_POST(self) -> None:
             path = self.path.split("?", 1)[0]
-            if not is_loopback(self._peer()):
-                return self._json(403, {"ok": False, "error": "forbidden",
-                                        "hint": "this server serves loopback only"})
+            guard = self._guard(write=True)
+            if guard:
+                return self._json(guard["code"], guard["body"])
             try:
                 length = int(self.headers.get("Content-Length", "0"))
             except ValueError:
@@ -187,9 +224,9 @@ def make_handler(engagement_dir: Path, bridge_client=None, token: str | None = N
 
         def do_DELETE(self) -> None:
             path = self.path.split("?", 1)[0]
-            if not is_loopback(self._peer()):
-                return self._json(403, {"ok": False, "error": "forbidden",
-                                        "hint": "this server serves loopback only"})
+            guard = self._guard(write=True)
+            if guard:
+                return self._json(guard["code"], guard["body"])
             if path.startswith("/api/terminal/"):
                 sid = path.rsplit("/", 1)[1]
                 try:
@@ -239,6 +276,9 @@ def make_handler(engagement_dir: Path, bridge_client=None, token: str | None = N
                     res = core.mission_control(action="deny", approval_id=approval_id,
                                                operator_reference="dashboard (operator click)",
                                                note=str(payload.get("note", ""))[:200])
+            except MissionStoreError as exc:
+                return self._json(409, {"ok": False, "error": "already_decided",
+                                        "hint": str(exc)[:200]})
             except MissionError as exc:
                 return self._json(409, {"ok": False, "error": str(exc), "hint": exc.hint})
             except Exception as exc:
@@ -652,12 +692,14 @@ def serve(engagement_dir: str | Path, host: str = "127.0.0.1", port: int = 8391,
     print(f"AOBH Mission Control — engagement {engagement_dir}")
     print(f"open: http://127.0.0.1:{bound}/   (Ctrl-C to stop; Terminal and Agent "
           "Console live in the sidebar)")
+    manager.start_reaper()                     # idle sessions actually expire now
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         httpd.server_close()
+        manager.shutdown()                     # no orphaned child shells on exit
     return bound
 
 

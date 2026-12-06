@@ -44,6 +44,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from aobh.core.redact import redact_text, sanitize_for_llm
 from aobh.tools.registry import dispatch, manifest, reset
 
 TURN_CAP = 14
@@ -70,6 +71,7 @@ class OpenAICompatTransport:
         self.api_key = api_key or os.environ.get("AOBH_LLM_API_KEY", "")
         self.model = model or os.environ.get("AOBH_LLM_MODEL", "glm-4.6")
         self._post = post                       # injectable for tests
+        self.last_usage: dict | None = None     # provider-reported usage, if any
 
     def chat(self, messages: list[dict]) -> str:
         if not self.base and self._post is None:
@@ -79,15 +81,26 @@ class OpenAICompatTransport:
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = "Bearer " + self.api_key
-        if self._post is not None:              # test path
-            env = self._post(f"{self.base}/chat/completions", payload)
-        else:
-            import urllib.request
-            req = urllib.request.Request(f"{self.base}/chat/completions",
-                                         data=body, headers=headers, method="POST")
-            with urllib.request.urlopen(req, timeout=120) as resp:
-                env = json.loads(resp.read().decode())
+        env = None
         try:
+            if self._post is not None:              # test path
+                env = self._post(f"{self.base}/chat/completions", payload)
+            else:
+                import urllib.request
+                req = urllib.request.Request(f"{self.base}/chat/completions",
+                                             data=body, headers=headers, method="POST")
+                with urllib.request.urlopen(req, timeout=120) as resp:
+                    env = json.loads(resp.read().decode())
+        except Exception as e:
+            # Stage 6: EVERY provider failure is a TransportError — an HTTP 429,
+            # a refused socket or a timeout must never kill the daemon process
+            # (classification/cooldown happens in the ProviderManager). The HTTP
+            # status travels on .code so rate-limit vs auth stays distinguishable.
+            te = TransportError(f"openai transport failure: {type(e).__name__}: {e}")
+            te.code = getattr(e, "code", None)
+            raise te from e
+        try:
+            self.last_usage = env.get("usage") if isinstance(env, dict) else None
             return str(env["choices"][0]["message"]["content"] or "")
         except (KeyError, IndexError, TypeError) as e:
             raise TransportError(f"malformed chat.completion response: {e}") from e
@@ -121,6 +134,10 @@ class ZaiCliTransport:
                 raise TransportError(f"{self.cli} executable not found on PATH")
         system, user = self._flatten(messages)
         out = Path(os.environ.get("AOBH_LLM_TMP", "/tmp")) / f"zai-{time.time_ns()}.json"
+        try:
+            out.chmod(0o600)                    # provider responses can quote target data — no world-readable spill
+        except OSError:
+            pass
         cmd = [self.cli, "chat", "-p", user, "-s", system, "--output", str(out)]
         last_err = ""
         for attempt in (1, 2):                      # one retry: the CLI rate-limits (429)
@@ -156,16 +173,30 @@ class ZaiCliTransport:
 
 
 def select_transport(name: str | None = None):
-    """auto: OpenAI when base URL + key exist, else the z-ai CLI."""
+    """Stage 6: a ProviderManager-backed adapter. ``auto``/None → the configured
+    priority chain with failover; an explicit name pins ONE provider (no
+    failover, per the operator's choice). The adapter keeps the .chat(messages)
+    contract, so the ReAct loop is unchanged and conversation context flows to
+    whichever provider answers."""
     name = (name or os.environ.get("AOBH_LLM_TRANSPORT", "auto")).lower()
+
+    class _ManagedAdapter:
+        def __init__(self, order: str | None):
+            from aobh.daemon.providers import ProviderManager
+            self.manager = ProviderManager(order=order)
+
+        def chat(self, messages: list[dict]) -> str:
+            return self.manager.chat(messages)
+
+        @property
+        def health(self):
+            return self.manager.health()
+
     if name == "openai":
-        return OpenAICompatTransport()
+        return _ManagedAdapter("openai")
     if name == "zai":
-        return ZaiCliTransport()
-    if os.environ.get("AOBH_LLM_BASE_URL") and (os.environ.get("AOBH_LLM_API_KEY")
-                                                or os.environ.get("ZAI_API_KEY")):
-        return OpenAICompatTransport()
-    return ZaiCliTransport()
+        return _ManagedAdapter("zai")
+    return _ManagedAdapter(None)                # auto: full priority chain
 
 
 # ------------------------------------------------------------------ prompting --
@@ -307,7 +338,7 @@ def run_agent_cycle(prompt: str, minutes: int, engagement_dir: str | Path,
                     return {"ok": False, "summary": "agent kept replying non-JSON",
                             "turns": turn, "tool_calls": tool_calls,
                             "log": _write_log(log_path, log_lines)}
-                messages.append({"role": "assistant", "content": reply[:800]})
+                messages.append({"role": "assistant", "content": redact_text(reply[:800])})
                 messages.append({"role": "user", "content":
                                  'Unparseable. Reply with ONE JSON object: '
                                  '{"tool": ..., "arguments": {...}} or {"done": true, "summary": ...}.'})
@@ -330,7 +361,7 @@ def run_agent_cycle(prompt: str, minutes: int, engagement_dir: str | Path,
                     return {"ok": False, "summary": "agent kept replying without an action",
                             "turns": turn, "tool_calls": tool_calls,
                             "log": _write_log(log_path, log_lines)}
-                messages.append({"role": "assistant", "content": reply[:800]})
+                messages.append({"role": "assistant", "content": redact_text(reply[:800])})
                 messages.append({"role": "user", "content":
                                  'That is not an action. Reply with ONE JSON object: '
                                  '{"tool": "<name>", "arguments": {...}} or '
@@ -341,16 +372,21 @@ def run_agent_cycle(prompt: str, minutes: int, engagement_dir: str | Path,
                 break
             tool_calls += 1
             result = dispatch(tool, args if isinstance(args, dict) else {})
-            record(f"turn {turn}: {tool}({json.dumps(args, ensure_ascii=False)[:160]}) "
+            # Stage 5: the session log carries an arg digest — redacted (target
+            # credentials the agent composed must not land on disk)
+            record(f"turn {turn}: {tool}({redact_text(json.dumps(args, ensure_ascii=False))[:160]}) "
                    f"→ ok={bool(result.get('ok'))} {str(result.get('error') or '')[:60]}")
             if on_event:
                 try:
                     on_event(tool, result)
                 except Exception:
                     pass
-            messages.append({"role": "assistant", "content": json.dumps(action, ensure_ascii=False)})
+            # Stage 5: LLM-bound copies are SANITIZED — header/cookie/token values
+            # are redacted before anything crosses to the provider; the engagement
+            # ledger keeps the full-fidelity originals (this path never touches them)
+            messages.append({"role": "assistant", "content": sanitize_for_llm(action)})
             messages.append({"role": "user", "content":
-                             json.dumps({"tool": tool, "result": result}, ensure_ascii=False)[:OBSERVATION_CAP]})
+                             sanitize_for_llm({"tool": tool, "result": result})[:OBSERVATION_CAP]})
         summary_tail = "; ".join(log_lines[-4:])[:SUMMARY_CAP]
         return {"ok": False, "summary": summary_tail or "cycle ended without done",
                 "turns": max_turns, "tool_calls": tool_calls,
@@ -432,6 +468,8 @@ def runner_from_env(engagement_dir: str | Path, sessions_dir: str | Path):
 def main(argv: list[str] | None = None) -> int:
     """Standalone cycle: python3 -m aobh.daemon.agent_runner --prompt-file F --minutes 10"""
     import argparse
+    from aobh.core.config import load_env_file
+    load_env_file()                     # Stage 6: .env provider keys apply here too
     ap = argparse.ArgumentParser(prog="aobh.agent_runner",
                                  description="run one VigilTrace cycle with the built-in LLM agent")
     ap.add_argument("--prompt-file", help="file with the cycle prompt")

@@ -37,6 +37,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
+from aobh.core.redact import summarize_safely
+
 STATE = "daemon.json"
 LOG = "daemon_log.jsonl"
 STOP_FILE = "DAEMON_STOP"
@@ -268,9 +270,10 @@ def _opencode_runner(prompt: str, minutes: int, cwd: str | None = None,
         out = (proc.stdout or "")[-4000:]
         if log_path:
             Path(log_path).parent.mkdir(parents=True, exist_ok=True)
-            Path(log_path).write_text(out + "\n--- stderr ---\n" + (proc.stderr or "")[-2000:],
+            Path(log_path).write_text(summarize_safely(out, 4000) + "\n--- stderr ---\n"
+                                      + summarize_safely(proc.stderr or "", 2000),
                                       encoding="utf-8")
-        return {"ok": proc.returncode == 0, "summary": out.strip()[-1500:],
+        return {"ok": proc.returncode == 0, "summary": summarize_safely(out.strip(), 1500),
                 "returncode": proc.returncode, "log": log_path or ""}
     except FileNotFoundError:
         return {"ok": False, "summary": "opencode executable not found on PATH", "returncode": -1}
@@ -344,10 +347,10 @@ class VigilDaemon:
 
         entry["cycles"] += 1
         entry["state"] = "done" if result.get("ok") else "failed"
-        entry["last_result"] = str(result.get("summary", ""))[:400]
+        entry["last_result"] = summarize_safely(str(result.get("summary", "")), 400)
         if result.get("stalled"):
             entry["state"] = "failed"
-            entry["last_result"] = result["summary"]
+            entry["last_result"] = summarize_safely(result["summary"], 400)
         st.setdefault("days", {}).setdefault(day, {"cycles": 0, "minutes": 0})
         st["days"][day]["cycles"] += 1
         st["days"][day]["minutes"] += round((time.time() - _ts(entry["lease"]["started_at"])) / 60.0, 1)
@@ -400,7 +403,7 @@ class VigilDaemon:
             f"- findings: {findings_before} -> {findings_after}"
             + ("  (+delta — validate_finding records apply)" if findings_after > findings_before else ""),
             f"- budget: {json.dumps(load_state(str(self.dir)).get('days', {}))}",
-            f"- summary: {(result.get('summary') or '')[:600]}",
+            f"- summary: {summarize_safely(result.get('summary') or '', 600)}",
             "- next: read reports/ + findings.json; the queue continues unless you touch DAEMON_STOP.",
         ]
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -425,6 +428,8 @@ class VigilDaemon:
 
 def main(argv: list[str] | None = None) -> int:
     import argparse
+    from aobh.core.config import load_env_file
+    load_env_file()                     # Stage 6: .env provider keys apply to daemon runs too
     ap = argparse.ArgumentParser(prog="python3 -m aobh.daemon",
                                  description="Layer 13 unattended mission loop")
     ap.add_argument("--engagement", default=os.environ.get("ATAP_ENGAGEMENT_DIR", ".engagement"))

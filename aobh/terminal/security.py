@@ -71,6 +71,67 @@ def is_loopback(peer: str | None) -> bool:
     return peer in ("::1", "localhost", "") or peer.startswith("127.")
 
 
+# ---- Stage 4: HTTP-level hardening primitives --------------------------------
+
+def host_pinned(host_header: str, server_host: str = "127.0.0.1", server_port: int = 0) -> bool:
+    """DNS-rebinding defense: the Host header must be a LOOPBACK LITERAL for
+    this server (optionally with the port). A rebinding domain resolves to
+    127.0.0.1 but arrives with Host=evil.com — refused before any handler runs.
+    Empty Host (HTTP/1.0 clients, some local tools) is allowed: the TCP peer
+    checks below still apply."""
+    if not host_header:
+        return True
+    host = str(host_header).strip().lower()
+    if host.startswith("["):                              # [::1]:8391
+        host = host[1:].split("]", 1)[0] or host
+    else:
+        host = host.split(":", 1)[0]                      # strip port
+    allowed = {"127.0.0.1", "localhost", "::1", ""}
+    if server_host and server_host != "0.0.0.0":
+        allowed.add(server_host.lower())
+    return host in allowed
+
+
+def same_origin_write(headers) -> bool:
+    """CSRF defense for state-changing requests. A browser ALWAYS sends Origin
+    on cross-site POSTs: require Origin authority == Host header (same-origin)
+    and reject Sec-Fetch-Site: cross-site. Non-browser clients (curl, scripts,
+    tests) send no Origin and no Sec-Fetch-Site — allowed."""
+    origin = headers.get("Origin") or ""
+    site = (headers.get("Sec-Fetch-Site") or "").lower()
+    if site == "cross-site":
+        return False
+    if not origin:
+        return True
+    return origin_allowed(origin, headers.get("Host") or "")
+
+
+def browser_write_content_type(headers) -> bool:
+    """When a BROWSER performs the write (Origin present), the body must be
+    declared application/json — a cross-site text/plain form/fetch body is the
+    classic preflight-free CSRF payload. Non-browser clients may omit the
+    header (the body is parsed as JSON regardless)."""
+    if not (headers.get("Origin") or ""):
+        return True
+    return (headers.get("Content-Type") or "").split(";")[0].strip().lower() == "application/json"
+
+
+def request_token(headers, params: dict | None = None, token: str = "") -> bool:
+    """Bearer-token check for remote (non-loopback) access: X-AOBH-Token header,
+    Authorization: Bearer …, or ?token= — constant-time compare."""
+    if not token:
+        return True
+    presented = (headers.get("X-AOBH-Token") or "").strip()
+    if not presented:
+        authz = headers.get("Authorization") or ""
+        if authz.lower().startswith("bearer "):
+            presented = authz[7:].strip()
+    if not presented and params:
+        presented = str(params.get("token", ""))
+    import hmac as _hmac
+    return bool(presented) and _hmac.compare_digest(presented.encode(), token.encode())
+
+
 def origin_allowed(origin: str, host_header: str) -> bool:
     """Empty Origin = non-browser client (allowed). Otherwise Origin's
     authority must match the server's own Host header (same-origin)."""

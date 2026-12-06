@@ -384,6 +384,24 @@ PAGE_TEMPLATE = """<!doctype html>
           <div class="bd"><dl class="kv" id="settingsDegraded"></dl></div>
         </section>
       </div>
+      <div class="col col-c">
+        <section><h2>Operator authorization <span class="src">Ed25519 · signs privileged actions</span></h2>
+          <div class="bd"><div class="termnote">Privileged actions (approvals, budget raises,
+            hard-pause resolution, scope expansion) need a signature over a challenge bound to the
+            mission, target, permission and a 15-minute expiry. The private key lives only in this
+            server process — the agent cannot mint a signature. One signature = one execution.</div>
+            <dl class="kv settings" id="opAuthKv">
+              <dt>operation</dt><dd><input id="opOp" placeholder="budget.update | pause.resolve | approval.approve | scope.expansion" style="width:95%"></dd>
+              <dt>target</dt><dd><input id="opTarget" placeholder="https://… or pause ids P-001" style="width:95%"></dd>
+              <dt>permission</dt><dd><input id="opPerm" placeholder="max_requests | hard_pause | bootstrap_override | …" style="width:95%"></dd>
+              <dt>approval id</dt><dd><input id="opApr" placeholder="APR-nnn or BUDGET / HARD-PAUSE / SCOPE" style="width:95%"></dd>
+            </dl>
+            <div style="margin-top:6px"><button class="act" id="opSignBtn">Sign authorization</button>
+            <span class="src" id="opSignNote"></span></div>
+            <pre class="term" id="opAuthOut" style="max-height:9em;overflow:auto"></pre>
+          </div>
+        </section>
+      </div>
     </div>
   </section>
 
@@ -819,6 +837,17 @@ function initConsoleView(){
   $("conPause").addEventListener("click",function(){agentControlAction("pause");});
   $("conResume").addEventListener("click",function(){agentControlAction("resume");});
   $("conStop").addEventListener("click",function(){agentControlAction("stop");});
+  var os=$("opSignBtn");
+  if(os) os.addEventListener("click",function(){
+    var body={operation:$("opOp").value.trim(),target:$("opTarget").value.trim(),
+              permission:$("opPerm").value.trim(),approval_id:$("opApr").value.trim(),ttl_minutes:15};
+    $("opSignNote").textContent="signing…";
+    fetch("/api/operator/authorize",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify(body)}).then(function(r){return r.json();}).then(function(d){
+        if(d.ok){$("opAuthOut").textContent=JSON.stringify(d.operator_auth,null,1);
+          $("opSignNote").textContent="single-use — hand the operator_auth document to the engine action";}
+        else {$("opAuthOut").textContent="";$("opSignNote").textContent=d.error||"failed";}});
+  });
   consoleConnect();
 }
 function consoleConnect(){
