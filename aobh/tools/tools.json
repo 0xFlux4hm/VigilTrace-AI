@@ -2,7 +2,7 @@
   "meta": {
     "name": "aobh-tools",
     "version": "1.0.0",
-    "protocol": "MCP-style tool definitions (JSON Schema inputSchema per tool). Burp tools proxy to the Burp extension bridge; mission_*/rag_*/atap_*/waf_*/captcha_* tools run local engines agent-side, with all target-facing HTTP flowing through the bridge. The shipped rag/server.py serves all six groups. See IMPLEMENTATION.md. Layer 12 (aobh.tamper) adds parameter tampering with change observation; Layer 11 gates (sequence_next, closure_check) and the OOB ledger (oob_register/oob_poll over Collaborator) ride the mission store. See docs/IMPLEMENTATION.md.",
+    "protocol": "MCP-style tool definitions (JSON Schema inputSchema per tool). Burp tools proxy to the Burp extension bridge; mission_*/rag_*/atap_*/waf_*/captcha_* tools run local engines agent-side, with all target-facing HTTP flowing through the bridge. The shipped rag/server.py serves all six groups. See IMPLEMENTATION.md. Layer 12 (aobh.tamper) adds parameter tampering with change observation; Layer 11 gates (sequence_next, closure_check) and the OOB ledger (oob_register/oob_poll over Collaborator) ride the mission store. Layer 13 (aobh.daemon) runs unattended campaign cycles — kill switch, fresh-scope preflight, budget caps, crash recovery, morning reports; Layer 14 (aobh.novelty) keeps the 45-class matrix accounting, scans anomalies into hypothesis hints and runs the evidence-gated hypothesis board; aobh.veteran scores a surface into a 10-year-operator hit-list. See docs/IMPLEMENTATION.md.",
     "response_envelope": "Every tool returns {\"ok\": true, \"data\": ...} or {\"ok\": false, \"error\": \"...\", \"hint\": \"...\"}. Responses are JSON.",
     "rag": {
       "corpus": "15,219 publicly disclosed HackerOne reports (428 programs, 215 vuln types, 3,241 paid) from github.com/reddelexc/hackerone-reports data.csv",
@@ -97,7 +97,7 @@
         "raise_issue"
       ]
     },
-    "surface": 56,
+    "surface": 67,
     "groups": {
       "burp_bridge": 15,
       "mission_control": 16,
@@ -3028,6 +3028,252 @@
             "description": "promote warnings to failures."
           }
         }
+      }
+    },
+    {
+      "name": "daemon_queue",
+      "group": "daemon",
+      "description": "Layer 13 campaign queue: add/remove/list/clear targets. add requires target + authorization_reference + scope_file — the unattended preflight refuses a missing or stale scope file and an empty authorization reference; readiness verdict returned on add.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "add",
+              "remove",
+              "list",
+              "clear"
+            ]
+          },
+          "target": {
+            "type": "string",
+            "description": "the selected target (hostname / program root)."
+          },
+          "program_url": {
+            "type": "string"
+          },
+          "authorization_reference": {
+            "type": "string",
+            "description": "ticket / program reference a human can audit."
+          },
+          "scope_file": {
+            "type": "string",
+            "description": "path to the scope authorization file; must be recent (max_scope_age_days)."
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "P0",
+              "P1",
+              "P2",
+              "P3"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "description": "operator directive carried into every cycle prompt."
+          }
+        }
+      }
+    },
+    {
+      "name": "daemon_status",
+      "group": "daemon",
+      "description": "Layer 13 readout: daemon pid liveness, kill-switch state, the priority-ordered queue, per-campaign cycles/state/last_result, today's budget spend and config defaults.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "daemon_start",
+      "group": "daemon",
+      "description": "Start the detached unattended loop (python3 -m aobh.daemon --loop) after printing a preflight readout per queued target. launch=false is a dry-run preflight that starts nothing. The loop claims the highest-priority target, runs budgeted headless OpenCode cycles against the engagement state, recovers crashed leases and writes reports/daemon/ morning reports.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "launch": {
+            "type": "boolean",
+            "description": "default true; false = preflight only."
+          }
+        }
+      }
+    },
+    {
+      "name": "daemon_stop",
+      "group": "daemon",
+      "description": "Stop unattended operations: writes the DAEMON_STOP kill switch (checked before every cycle) and SIGTERMs the running daemon. Delete the file in the engagement dir to re-arm.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "class_matrix_status",
+      "group": "novelty",
+      "description": "Layer 14 accounting over the 45-class matrix (25 mechanical / 14 heuristic / 6 hypothesis_only): per-class tested / n_a(justified) / untested against coverage.json. Untested is legal only with a written justification — silently skipped classes fail the closure gate.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "anomaly_scan",
+      "group": "novelty",
+      "description": "Layer 14 anomaly engine over recorded observations (explicit list, or classified tamper.json probes): timing cliffs (median-ratio), unexplained length deltas, status-shape breaks, reflection-encoding inconsistencies. Output is unexplained behavior with hypothesis hints — never findings.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "observations": {
+            "type": "array",
+            "description": "[{endpoint, param?, variant?, status, length?, latency_ms?, reflected_raw?, signal?}]; omit to scan tamper.json probes."
+          }
+        }
+      }
+    },
+    {
+      "name": "hypothesis_propose",
+      "group": "novelty",
+      "description": "Add a falsifiable hypothesis to the Layer 14 board: class_hint, target, a real rationale (required), probe_plan, tier. Feedstock: anomaly_scan hints, recon oddities, playbook hunches.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "class_hint": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "rationale": {
+            "type": "string",
+            "description": "why this behavior is suspicious — 'try stuff' is refused."
+          },
+          "probe_plan": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tier": {
+            "type": "string",
+            "enum": [
+              "mechanical",
+              "heuristic",
+              "hypothesis_only"
+            ]
+          },
+          "source_anomaly": {
+            "type": "object",
+            "description": "the anomaly_scan record that prompted this, if any."
+          }
+        },
+        "required": [
+          "class_hint",
+          "target",
+          "rationale"
+        ]
+      }
+    },
+    {
+      "name": "hypothesis_next",
+      "group": "novelty",
+      "description": "Claim the most tractable proposed hypothesis (tier rank, then age), move it to in_testing and return its probe plan for execution through the Layer 12 tamper loop (baseline, one variable per probe, res_diff).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "claim": {
+            "type": "boolean",
+            "description": "default true; false peeks without moving state."
+          }
+        }
+      }
+    },
+    {
+      "name": "hypothesis_resolve",
+      "group": "novelty",
+      "description": "Resolve a hypothesis: confirmed (evidence refs REQUIRED — then validate_finding, never a direct claim), rejected, or noise. A confirmation without evidence is refused.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hypothesis_id": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "confirmed",
+              "rejected",
+              "noise"
+            ]
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "hypothesis_id",
+          "outcome"
+        ]
+      }
+    },
+    {
+      "name": "veteran_prioritize",
+      "group": "veteran",
+      "description": "Veteran scoring of a surface inventory [{url, params?, authenticated?, hints?}] into a ranked hit-list with reasons (money paths, ID-like params, authenticated contexts) and first probes per feature type. Ranks 1-3 are the next cycle's opening budget.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "surface": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": "string"
+                },
+                "params": {
+                  "description": "list of names, or a query string."
+                },
+                "authenticated": {
+                  "type": "boolean"
+                },
+                "hints": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "url"
+              ]
+            }
+          }
+        },
+        "required": [
+          "surface"
+        ]
+      }
+    },
+    {
+      "name": "playbook_lookup",
+      "group": "veteran",
+      "description": "The 10-year-operator playbook entry for a feature type (payment, auth, sso, upload, admin, graphql, webhook, profile, search, export, messaging, api, render): likely classes, first probes, watch-outs.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feature": {
+            "type": "string",
+            "description": "feature type name or free text to classify."
+          }
+        },
+        "required": [
+          "feature"
+        ]
       }
     }
   ]

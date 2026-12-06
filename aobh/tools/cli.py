@@ -87,11 +87,11 @@ def run_smoke() -> int:
 
     registry.reset()
     doc = registry.manifest()
-    check("manifest surface == 56 tools", doc["meta"]["surface"] == 56 and len(doc["tools"]) == 56)
+    check("manifest surface == 67 tools", doc["meta"]["surface"] == 67 and len(doc["tools"]) == 67)
 
     handlers = registry.local_handlers()
     local_names = [t["name"] for t in doc["tools"] if t["group"] != "burp_bridge"]
-    check("registry covers all 33 local tools", all(n in handlers for n in local_names))
+    check("registry covers all 52 local tools", all(n in handlers for n in local_names))
 
     out = registry.dispatch("rag_query_reports", {"query": "idor", "limit": 3})
     check("rag_query_reports returns precedents", bool(out.get("ok")) and bool(out.get("data")))

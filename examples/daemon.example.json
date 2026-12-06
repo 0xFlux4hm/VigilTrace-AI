@@ -1,0 +1,19 @@
+{
+  "_readme": "Seed shape for daemon.json (Layer 13). Copy values into .engagement/daemon.json or queue targets with daemon_queue. Scope files must exist and stay fresh (max_scope_age_days); the daemon refuses stale or missing authorization.",
+  "config": {
+    "max_cycles_per_day": 8,
+    "cycle_minutes_max": 45,
+    "max_scope_age_days": 7,
+    "quiet_hours": ""
+  },
+  "queue_seed": [
+    {
+      "target": "target.example.com",
+      "program_url": "https://program.example/target",
+      "authorization_reference": "CHANGEME-ticket-or-program-ref",
+      "scope_file": "examples/scope.example.md",
+      "priority": "P0",
+      "note": "Focus nights on the checkout flow and the /api/v1 surface; watch the webhook receiver."
+    }
+  ]
+}

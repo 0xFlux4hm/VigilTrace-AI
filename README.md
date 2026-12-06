@@ -2,10 +2,10 @@
 
 **AUTHORIZED SECURITY TESTING ONLY** — wire this up only for targets covered by a bug bounty program scope or a signed pentest contract.
 
-An MCP server exposes **56 tools** in eight groups over stdio. Five local Python engines do the orchestration and analysis; a Burp Suite Montoya extension carries every target-facing request so scope, rate limits, counters and audit notes are enforced in Burp itself — and a Python-side authorization gate (`aobh.core.authz`) refuses anything the engagement doesn't cover before it even reaches the bridge.
+An MCP server exposes **67 tools** in eleven groups over stdio. Eight local Python engines do the orchestration and analysis; a Burp Suite Montoya extension carries every target-facing request so scope, rate limits, counters and audit notes are enforced in Burp itself — and a Python-side authorization gate (`aobh.core.authz`) refuses anything the engagement doesn't cover before it even reaches the bridge.
 
 ```
-agent (.opencode/agents/orchestrator.md) ──stdio MCP── aobh.tools.server (56 tools)
+agent (.opencode/agents/orchestrator.md) ──stdio MCP── aobh.tools.server (67 tools)
                         │
      burp_bridge 15 → Burp "AI Agent Bridge" extension (extension/, Java 17)
      mission_control 16 → orchestrator (DAG, coverage, budget, approvals, validator)
@@ -16,25 +16,35 @@ agent (.opencode/agents/orchestrator.md) ──stdio MCP── aobh.tools.server
      captcha 3 → detection + sanctioned solver strategies
      tamper 4 → Layer 12: tamper matrix / one-variable runs / res_diff / param discovery
      oob 2 → out-of-band registration + polling with TTL + closure-gate bookkeeping
+     daemon 4 → Layer 13: unattended campaign loop (kill switch, fresh-scope preflight,
+                watchdog, crash recovery, morning reports)
+     novelty 5 → Layer 14: 45-class matrix accounting / anomaly engine / evidence-gated
+                hypothesis board
+     veteran 2 → 10-year-operator playbook: surface scoring + feature-type lookup
 ```
 
 ## Repo map
 
 | Path | What it is |
 |---|---|
-| `aobh/tools/tools.json` | The 56-tool manifest — single source of truth (names, groups, schemas, folding map) |
+| `aobh/tools/tools.json` | The 67-tool manifest — single source of truth (names, groups, schemas, folding map) |
 | `aobh/tools/server.py` | FastMCP stdio server; every call funnels through `registry.dispatch` |
 | `aobh/tools/cli.py` | `aobh serve|list-tools|ingest|smoke|doctor` |
 | `aobh/core/` | config (env-first), bridge client, **authorization gate**, shared utils |
 | `aobh/orchestrator/` | mission lifecycle: DAG queue, triggers, coverage, memory, budget, approvals, phases, adversarial validator |
+| `aobh/tamper/` | Layer 12: tamper matrix, one-variable runs, res_diff, param discovery |
+| `aobh/daemon/` | Layer 13: unattended campaign loop — queue, budgets, watchdog, kill switch, morning reports (`DAEMON.md`) |
+| `aobh/novelty/` | Layer 14: 45-class matrix accounting, anomaly engine, evidence-gated hypothesis board |
+| `aobh/veteran/` | the veteran playbook: surface prioritization + 14 feature-type entries |
 | `aobh/rag/` | ingest, chunk, embed, retrieve, dedup + the bundled corpus |
 | `aobh/atap/` | encrypted vault (scrypt+HMAC-CTR), registrar/verifier, session leases, mailcatch |
 | `aobh/waf/`, `aobh/recaptcha/` | WAF fingerprint/probe/transform/bypass; CAPTCHA detection + sanctioned strategies only |
 | `extension/` | the Burp extension (build.py = verified path; pom.xml for Maven users) |
-| `.opencode/` + `opencode.json` + `AGENTS.md` | the OpenCode runtime: orchestrator + 3 subagents, 16 operator commands, V2 config, session rules |
+| `.opencode/` + `opencode.json` + `AGENTS.md` | the OpenCode runtime: orchestrator + 3 subagents, 18 operator commands, V2 config, session rules |
 | `packs/` | Layer 9 + Layer 12 payload ladders (`_ladders.json`, `_waf_matrix.json`, `access_control.json`), OSINT dorks, wordlists |
 | `skills/` | doctrine documents tracked by the skill ledger (`param_tampering.md` = Layer 12 law) |
-| `docs/` | 01 system prompt · 02 tool index (generated) · 03 implementation notes · 04 architecture · bridge protocol · **IMPLEMENTATION.md** (runtime, sequences, OOB infra, Layer 12 pipeline) |
+| `DAEMON.md` | the select-target-and-walk-away manual (Layer 13 unattended ops) |
+| `docs/` | 01 system prompt · 02 tool index (generated) · 03 implementation notes · 04 architecture · bridge protocol · **IMPLEMENTATION.md** (runtime, sequences, OOB infra, Layer 12/13/14, veteran playbook) |
 | `examples/` | sample mission brief + **full Layer 6–12 mission template** + scope authorization file |
 | `scripts/` | gen_docs, ingest, smoke |
 | `tests/` | pytest suite (33 tests; the ported harnesses carry 163 in-suite checks) |
@@ -47,7 +57,6 @@ make build-extension              # JDK17: python3 extension/build.py --test  �
 make docs && make ingest          # regenerate docs/02-tools.md, rebuild the RAG index
 make smoke                        # offline end-to-end smoke (no Burp needed)
 ```
-
 1. **Load the jar in Burp**: Extensions → add `extension/build/burp-agent-bridge.jar` → *AI Agent Bridge* tab → **Generate token** (≥16 chars) → **Apply and restart bridge**. Without a token the bridge stays off.
 2. **Configure the environment** (`cp .env.example .env`): `BURP_BRIDGE_URL`, `BURP_BRIDGE_TOKEN`, `ATAP_ENGAGEMENT_DIR`, budgets, optional solver-service key (unset = human strategies only).
 3. **Run the server**:
@@ -66,10 +75,18 @@ make smoke                        # offline end-to-end smoke (no Burp needed)
      `validate_finding` → `raise_issue`. Authorize prefixes explicitly:
      `add_to_scope(url_prefix, added_from="scope.md line N")` against `examples/scope.example.md`.
 
+5. **Walk away (unattended ops, Layer 13):** select the target once, then let the
+   daemon own the night — `/daemon add <target> --scope scope.md --ref TICKET-1`
+   → `daemon_start` (dry-run preflight first) → `make daemon` or a systemd unit
+   (`DAEMON.md`). Budgeted headless cycles, kill switch `DAEMON_STOP`, crash
+   recovery, morning reports in `reports/daemon/`. Overnight the agent closes
+   class-matrix gaps (`/novelty`: 45-class accounting → anomaly scan →
+   evidence-gated hypothesis loop) against the veteran hit-list.
+
 ## Tests
 
 ```bash
-make test                         # 34 pytest tests (orchestrator 93, atap 35, waf+captcha 41 checks,
+make test                         # 70 pytest tests — orchestrator, atap, waf+captcha,
                                   #  cross-language bridge e2e — real Java server vs real Python client)
 python3 extension/build.py --test # extension self-test, 4 modes, no Burp needed
 java -jar extension/build/burp-agent-bridge.jar --serve --port 8799 --token <16+ chars>

@@ -1,10 +1,11 @@
-# IMPLEMENTATION.md — runtime, sequences, OOB infra, Layer 12 pipeline
+# IMPLEMENTATION.md — runtime, sequences, OOB infra, Layer 12/13/14, veteran playbook
 
 This document is the implementation companion to `docs/01-system-prompt.md` (agent
-doctrine), `docs/02-tools.md` (generated 56-tool index), `docs/03-implementation-notes.md`
-and `docs/bridge-protocol.md`. It covers the four systems that make the doctrine
+doctrine), `docs/02-tools.md` (generated 67-tool index), `docs/03-implementation-notes.md`
+and `docs/bridge-protocol.md`. It covers the systems that make the doctrine
 mechanical: the OpenCode runtime layer, the sequence/closure gates, the out-of-band
-channel, and the Layer 12 parameter-tamper pipeline.
+channel, the Layer 12 parameter-tamper pipeline, Layer 13 unattended operations,
+the Layer 14 novelty engine, and the veteran playbook.
 
 ## 1. OpenCode runtime layer (`.opencode/` + `opencode.json` + `AGENTS.md`)
 
@@ -97,11 +98,71 @@ The pipeline, all through the bridge (scope gate + limiter + audit notes):
    only after full ladder exhaustion with deterministic rejects on record (earned via
    `closure_check`).
 
-## 5. Operating notes
+## 5. Layer 13 — unattended operations (aobh.daemon)
+
+The operator selects a target once (`daemon_queue action=add` with a scope file +
+authorization reference), starts the loop (`daemon_start` / `make daemon` /
+`python3 -m aobh.daemon --loop`), and walks away. State: `daemon.json` +
+append-only `daemon_log.jsonl` in the engagement dir; kill switch `DAEMON_STOP`;
+morning reports in `reports/daemon/`. Doctrine: `DAEMON.md`.
+
+- **Cycle anatomy** — kill-switch/budget/quiet-hours checks → crash recovery (dead
+  leases requeued, never trusted) → **preflight**: campaign *blocked* unless the
+  scope file exists and is ≤ `max_scope_age_days` (default 7) and the
+  authorization_reference is non-empty → cycle prompt composed from
+  `veteran_prioritize` top ranks, `class_matrix_status` gaps and open hypotheses →
+  one headless `opencode run` session (resumes from engagement state files alone),
+  hard cap `cycle_minutes_max` (watchdog terminates overruns → campaign `failed`,
+  queue continues) → morning report + optional webhook.
+- **The daemon sends no HTTP** — target traffic stays inside the sessions, through
+  the bridge, under the scope gate, the limiter and the audit notes. The daemon
+  grants no approvals: the cycle prompt states Tier-3 gates reroute, never stall.
+- **Tool surface** — `daemon_queue` (add/remove/list/clear), `daemon_status`,
+  `daemon_start` (launch=false = dry-run preflight), `daemon_stop`.
+
+## 6. Layer 14 — the novelty engine (aobh.novelty)
+
+The honest path toward unknown bugs, in three engines:
+
+- **Class matrix** (`matrix.py`) — 45 classes across three detectability tiers:
+  25 *mechanical* (engine-proven paths: S2 ladders, tamper classes, OOB canaries),
+  14 *heuristic* (surfaced by probes, confirmed only via `validate_finding`), and
+  6 *hypothesis_only* (parser confusion, cache-key ambiguity, header-normalization
+  divergence, double-decode windows, state-machine abuse, spec divergence — owned
+  by the novelty loop). `class_matrix_status` computes per-class tested /
+  n_a(justified) / untested against `coverage.json`; untested rows are debts, and
+  silently skipped classes fail the closure gate.
+- **Anomaly engine** (`anomalies.py`) — flags what the known classes do not
+  explain: timing cliffs (median-ratio, ≥5 samples — a z-score self-dilutes when
+  the outlier inflates its own baseline), unexplained length deltas, status-shape
+  breaks (401/403 endpoint answering 200), reflection-encoding inconsistencies.
+  Output is *unexplained behavior with a hypothesis hint* — never a finding.
+- **Hypothesis board** (`hypotheses.py`) — `proposed → in_testing → confirmed |
+  rejected | noise`, stored in `hypotheses.json` + audit `hypotheses_log.jsonl`.
+  A rationale is required ("try stuff" is refused); **confirmation requires
+  evidence refs** and routes to `validate_finding` — a 0-day claim that skipped
+  this chain is not produced by this repo.
+
+## 7. Veteran playbook (aobh.veteran)
+
+A decade of pattern data as code, feeding triage and daemon cycles:
+
+- **`veteran_prioritize`** — scores a surface inventory into a ranked hit-list:
+  impact × likelihood against effort, with veteran bonuses (money paths, ID-like
+  params, authenticated contexts) and per-item reasons. Ranks 1–3 are the next
+  cycle's opening budget.
+- **`playbook_lookup`** — 14 feature types (payment, auth, sso, upload, admin,
+  graphql, webhook, profile, search, export, messaging, api, render): likely
+  classes (matrix ids), first probes, watch-outs ("confirm through canaries, not
+  claim volume").
+
+## 8. Operating notes
 
 - Run the agent side: `pip install -e ".[dev]"`, load the extension jar in Burp,
   `cp .env.example .env`, then `opencode` in the repo root (the `aobh` MCP server
   auto-starts via `opencode.json`).
-- Regenerate the tool index after manifest changes: `make docs` (56-tool surface).
+- Regenerate the tool index after manifest changes: `make docs` (67-tool surface).
 - Offline verification: `make smoke` (6 checks incl. authz gate refusal + manifest
-  surface) and `make test` (40 pytest tests incl. the Layer 11/12 suite).
+  surface) and `make test` (70 pytest tests incl. the Layer 11/12/13/14 suites).
+- Unattended runs: `make daemon` (or `daemon_start`), kill switch + preflight law
+  in `DAEMON.md`.

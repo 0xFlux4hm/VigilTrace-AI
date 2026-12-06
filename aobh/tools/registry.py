@@ -1,4 +1,4 @@
-"""registry.py — name→handler map for the 48-tool surface.
+"""registry.py — name→handler map for the 67-tool surface.
 
 ``dispatch(name, arguments)`` is the single choke point the MCP server, the
 CLI and the tests all go through:
@@ -71,6 +71,9 @@ def local_handlers() -> dict[str, Callable[[dict], dict]]:
         from aobh.waf import tools as waf_tools
         from aobh.recaptcha import tools as captcha_tools
         from aobh.tamper import tools as tamper_tools
+        from aobh.daemon import tools as daemon_tools
+        from aobh.novelty import tools as novelty_tools
+        from aobh.veteran import tools as veteran_tools
 
         cfg = get_config()
         handlers: dict[str, Callable[[dict], dict]] = {}
@@ -81,6 +84,9 @@ def local_handlers() -> dict[str, Callable[[dict], dict]]:
         handlers.update(waf_tools.register(None))
         handlers.update(captcha_tools.register(None))
         handlers.update(tamper_tools.register(str(cfg.engagement_dir)))
+        handlers.update(daemon_tools.register(str(cfg.engagement_dir)))
+        handlers.update(novelty_tools.register(str(cfg.engagement_dir)))
+        handlers.update(veteran_tools.register(str(cfg.engagement_dir)))
         _local = handlers
     return _local
 
@@ -101,7 +107,7 @@ def dispatch(name: str, arguments: dict | None) -> dict:
             break
     if tool is None:
         return {"ok": False, "error": "unknown_tool",
-                "hint": f"No tool named {name!r}; the 48-tool surface lives in aobh/tools/tools.json."}
+                "hint": f"No tool named {name!r}; the 67-tool surface lives in aobh/tools/tools.json."}
     if tool["group"] == "burp_bridge":
         try:
             return bridge_client().call(name, dict(arguments or {}))

@@ -1,7 +1,7 @@
 # VigilTrace-AI — mission rules (OpenCode)
 
 Every session under this repo runs an autonomous bug bounty mission through the `aobh`
-MCP server (56 tools, 8 groups) with the Burp "AI Agent Bridge" extension carrying every
+MCP server (67 tools, 11 groups) with the Burp "AI Agent Bridge" extension carrying every
 target-facing request. These rules bind all agents. The prompt carries the doctrine; the
 engines carry the law — sequences, coverage caps, closure gates, ledgers, budgets and
 the tamper matrix are engine-side state machines, not model judgment calls.
@@ -40,6 +40,10 @@ the tamper matrix are engine-side state machines, not model judgment calls.
    used, never exfiltrated, never brute-forced.
 7. **OOB evidence.** `oob_register` before the first payload of any OOB-capable class;
    `oob_poll` before claiming; final poll before closure (`closure_check` enforces).
+8. **Unattended is stricter (Layer 13).** Daemon cycles run only with a fresh scope file
+   (`max_scope_age_days`, default 7), a non-empty `authorization_reference`, and inside
+   the daily cycle budget; the `DAEMON_STOP` kill switch wins over everything. The
+   daemon grants no approvals — Tier-3 gates reroute inside the session, never halt it.
 
 ## Mandatory sequences + gates (engine-enforced)
 
@@ -53,6 +57,11 @@ the tamper matrix are engine-side state machines, not model judgment calls.
 - **Layer 12 tamper loop:** baseline → `tamper_matrix_build` → identity/authz/value/
   state/type/hidden ladder → `res_diff` + signal classification after EVERY probe →
   attribute → canary confirm → `validate_finding`.
+- **Layer 14 novelty loop:** `anomaly_scan` → `hypothesis_propose` (falsifiable plan,
+  real rationale) → `hypothesis_next` → probe through the Layer 12 loop →
+  `hypothesis_resolve` (confirmed requires evidence refs) → `validate_finding`.
+  `class_matrix_status` (45 classes) must end tested or `n_a(justified)` per asset —
+  silently skipped classes fail the closure gate.
 - **Closure gate:** `closure_check` — 7 conditions (coverage, ladder completion, OOB
   final poll, ≥2 auth contexts, evidence refs, validator sign-off on high+, skim
   detection at 0.4 tool calls/cell and 6 probes/param). `can_close=false` → verdict
@@ -73,8 +82,9 @@ the tamper matrix are engine-side state machines, not model judgment calls.
 
 - Engagement state (`.engagement/` or `ATAP_ENGAGEMENT_DIR`): `mission.json`,
   `tasks.json`, `coverage.json`, `memory.json`, `findings.json`, `approvals.json`,
-  `tamper.json`, `oob.json` + append-only `events/notifications/run_log .jsonl` — a
-  fresh session resumes from these files alone.
+  `tamper.json`, `oob.json`, `daemon.json`, `hypotheses.json` + append-only
+  `events/notifications/run_log/daemon_log/hypotheses_log .jsonl` — a fresh session
+  resumes from these files alone. Morning reports land in `reports/daemon/`.
 - `packs/payloads/` — Layer 9 + 12 ladders; `packs/dorks/` — OSINT (passive-only).
 - `skills/` — doctrine documents the skill ledger tracks.
 - `reports/` — report drafts, `burp-issues` exports.
