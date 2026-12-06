@@ -52,7 +52,7 @@ agent (.opencode/agents/orchestrator.md) ──stdio MCP── aobh.tools.server
 | `scripts/` | gen_docs, ingest, smoke |
 | `aobh/dashboard/` | **Mission Control** — live HTTP dashboard of every agent subsystem + sidebar views (`state.py` snapshot, `page.py`, stdlib `server.py`) |
 | `aobh/terminal/` | **Interactive local terminal** — real PTY sessions (POSIX pty / pywinpty / pipe fallback), RFC 6455 WebSocket server, shell detection, security layer |
-| `tests/` | pytest suite (109 tests; the ported harnesses carry 163 in-suite checks) |
+| `tests/` | pytest suite (119 tests; the ported harnesses carry 163 in-suite checks) |
 
 ## Quickstart
 
@@ -135,10 +135,38 @@ credential-stripped child environments, secret-redacted server logs, session cap
 idle reaping. The terminal is an operator utility — the agent receives NO terminal
 tools, so terminal integration cannot widen what the agent may touch or bypass scope.
 
+## Autonomous agent (Layer 13 + headless LLM runner)
+
+The daemon (`aobh/daemon`) runs unattended campaign cycles: it claims the next
+target, enforces the unattended law (fresh scope file + authorization reference,
+quiet hours, daily cycle budget, kill switch), composes the cycle prompt
+(veteran hit-list → matrix gaps → open hypotheses) and hands it to a RUNNER —
+the agent brain that drives the 72-tool surface. The runner is pluggable via
+`AOBH_CYCLE_RUNNER`:
+
+| value | behavior |
+| --- | --- |
+| *(unset)* / `opencode` | production default: one headless `opencode run` session |
+| `agent` / `zai` / `openai` | **built-in LLM agent** (`aobh/daemon/agent_runner.py`): a tool-calling ReAct loop — every reply is one JSON action dispatched through the registry, observations feed the next turn; turn cap, tool-call cap, wall-clock budget, pacing against provider rate limits; transcript logs record ACTIONS only |
+| `cmd:<template>` | any headless CLI (prompt on stdin or `{prompt}` placeholder) |
+
+The built-in agent speaks to any OpenAI-compatible `/chat/completions` endpoint
+(`AOBH_LLM_BASE_URL` / `AOBH_LLM_API_KEY` / `AOBH_LLM_MODEL` — the `opencode.json`
+zai provider is a straight fit) or to the local `z-ai chat` CLI. Tuning env:
+`AOBH_AGENT_MAX_TURNS` (default 14), `AOBH_LLM_MIN_INTERVAL_S` (pacing),
+`AOBH_AGENT_RETRY_SLEEP`. Standalone: `python3 -m aobh.daemon.agent_runner
+--prompt-file cycle.txt --engagement ./engagement --minutes 10`.
+
+Local-lab hunt without Burp: `scripts/bridge_standin.py` (the extension's wire
+protocol against a loopback upstream, scope enforced fail-closed) plus
+`scripts/vuln_app.py`, then `scripts/agent_lab_demo.py` — a full autonomous
+cycle against a deliberately vulnerable loopback app, authorized by a fresh
+`scope.md`, executed through the real tool surface.
+
 ## Tests
 
 ```bash
-make test                         # 109 pytest tests — orchestrator, atap, waf+captcha,
+make test                         # 119 pytest tests — orchestrator, atap, waf+captcha,
                                   #  daemon/novelty/veteran/rev suites, manifest↔registry↔FastMCP
                                   #  contract, cross-language bridge e2e (real Java server vs real
                                   #  Python client; auto-builds the jar when it is missing)

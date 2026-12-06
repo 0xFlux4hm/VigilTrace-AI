@@ -216,5 +216,21 @@ Doctrine: `skills/rev_method.md`; operator entry: `/rev`.
   WebSocket upgrades require the per-server token + same-origin Origin; control
   endpoints are loopback-only. Agent Console controls map to the engine's existing
   lifecycle: pause/resume via `mission_control`, stop = mission pause + `DAEMON_STOP`.
+- Autonomous cycles: the daemon's runner is pluggable (`AOBH_CYCLE_RUNNER`) —
+  `opencode` (default) or the built-in headless LLM agent (`aobh/daemon/agent_runner.py`):
+  a JSON-action ReAct loop over the 72-tool surface with turn/tool-call/time caps,
+  call pacing (`AOBH_LLM_MIN_INTERVAL_S`) for provider rate limits, and an
+  action-only transcript log (no chain-of-thought on disk). It speaks any
+  OpenAI-compatible endpoint or the local `z-ai chat` CLI, and drives tools
+  in-process against the daemon's engagement dir (env scoped + registry reset
+  per cycle). The cycle prompt stays exactly what `compose_cycle_prompt`
+  produces — the runner never edits the daemon's operating law.
+- Local-lab demo (no Burp): `scripts/bridge_standin.py` implements the bridge
+  wire protocol against a loopback upstream (`/health`, `/tools`, POST
+  `/tools/{name}` with `{"ok": true, "data": ...}`, Bearer auth, fail-closed
+  scope, proxy-history/sitemap recording, fuzz templates with `{{FUZZ}}`/`{{ORIG}}`);
+  `scripts/vuln_app.py` is the deliberately vulnerable loopback app;
+  `scripts/agent_lab_demo.py` bootstraps a fresh scope + campaign and runs one
+  autonomous cycle end-to-end.
 - Unattended runs: `make daemon` (or `daemon_start`), kill switch + preflight law
   in `DAEMON.md`.

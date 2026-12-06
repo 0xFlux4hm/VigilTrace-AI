@@ -287,7 +287,10 @@ class VigilDaemon:
                  max_scope_age_days: float | None = None, webhook: str | None = None,
                  day_key: str | None = None, clock: Callable[[], str] | None = None):
         self.dir = Path(engagement_dir)
-        self.runner = runner or (lambda p, m: _opencode_runner(p, m, log_path=str(self._sessions() / f"{_now().replace(':', '-')}.log")))
+        # default runner comes from AOBH_CYCLE_RUNNER: opencode (production
+        # default), the built-in LLM agent (agent/zai/openai), or cmd:<template>
+        from aobh.daemon.agent_runner import runner_from_env
+        self.runner = runner or runner_from_env(self.dir, self._sessions())
         self.max_cycles = max_cycles
         self.cycle_minutes = cycle_minutes
         self.max_scope_age_days = max_scope_age_days
