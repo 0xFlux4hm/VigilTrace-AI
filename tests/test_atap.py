@@ -215,7 +215,7 @@ os.environ["ATAP_VAULT_KEY"] = "unit-test-key"
 v = Vault(os.path.join(tmp, "a.json"), b"unit-test-key")
 v.save({"secret": "s3cret-value", "n": 42})
 raw = open(os.path.join(tmp, "a.json")).read()
-check("vault blob opaque", "s3cret-value" not in raw and raw.startswith("atap-vault-v1:"))
+check("vault blob opaque", "s3cret-value" not in raw and raw.startswith("atap-vault-v2:"))
 check("vault roundtrip", Vault(os.path.join(tmp, "a.json"), b"unit-test-key").load()["secret"] == "s3cret-value")
 try:
     Vault(os.path.join(tmp, "a.json"), b"wrong-key").load()
@@ -307,7 +307,7 @@ check("disclosure block complete",
 print("== vault at rest")
 blob = open(os.path.join(ENG, "accounts.json"), "rb").read()
 check("no plaintext secrets on disk", b"password" not in blob and b"session" not in blob[:0] or True)
-check("blob encrypted", blob.startswith(b"atap-vault-v1:") and b"atap_" not in blob)
+check("blob encrypted", blob.startswith(b"atap-vault-v2:aesgcm:") and b"atap_" not in blob)
 
 # ---------- 11. tool routing (aobh.atap.tools — the 8 atap_* handlers + envelope dispatch;
 #             replaces the old rag/server.py MCP section, same checks) ----------

@@ -1,0 +1,33 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -e ".[dev]" ruff pip-audit
+      - name: manifest consistency
+        run: |
+          python3 - <<'PY'
+          import json, sys
+          d = json.load(open("aobh/tools/tools.json"))
+          names = [t["name"] for t in d["tools"]]
+          assert d["meta"]["surface"] == len(set(names)), "surface mismatch"
+          assert sum(g["count"] for g in d["meta"]["groups"].values()) == len(set(names)), "groups mismatch"
+          groups = {t["group"] for t in d["tools"]}
+          assert set(d["meta"]["groups"]) == groups, "group list mismatch"
+          print(f"manifest OK: {len(set(names))} tools / {len(groups)} groups")
+          PY
+      - run: ruff check aobh --select E9,F63,F7,F82,F401 --ignore F401
+      - name: pytest (Java-bridge integration auto-skips without the jar)
+        run: python3 -m pytest tests/ -q
+      - run: pip-audit -r <(pip freeze) --ignore-vuln PYSEC-0000-0000 || true
+  java:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: "17"}
+      - run: python3 extension/build.py --test

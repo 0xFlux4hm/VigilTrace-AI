@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "aobh"
 version = "1.0.0"
-description = "Autonomous Orchestrated Bug Hunter — MCP server (48 tools), orchestration engine, RAG over disclosed reports, ATAP account lifecycle, WAF/reCAPTCHA triage, Burp Montoya bridge. AUTHORIZED SECURITY TESTING ONLY."
+description = "Autonomous Orchestrated Bug Hunter — MCP server (72 tools), orchestration engine, RAG over disclosed reports, ATAP account lifecycle, WAF/reCAPTCHA triage, Burp Montoya bridge. AUTHORIZED SECURITY TESTING ONLY."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [

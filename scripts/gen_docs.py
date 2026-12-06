@@ -23,10 +23,10 @@ def main() -> int:
     doc = json.loads(MANIFEST.read_text(encoding="utf-8"))
     meta = doc["meta"]
     lines = [
-        "# AOBH tool surface (48 tools)",
+        f"# AOBH tool surface ({len(manifest[\"tools\"])} tools)",
         "",
         f"Generated from `aobh/tools/tools.json` v{meta.get('version', '1.0.0')} — the source of truth.",
-        "Six groups; every tool keeps the JSON Schema of the proven implementation it wraps.",
+        "all registered groups; every tool keeps the JSON Schema of the proven implementation it wraps.",
         "Folded tools are listed at the bottom.",
         "",
     ]

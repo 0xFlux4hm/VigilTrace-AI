@@ -305,8 +305,7 @@ class MissionCore:
                 ]
                 created = [self.store.add_task({**s, "source": "seed"}) for s in seeds]
                 # the scope task gates everything; recon depends on it
-                created[1]["deps"] = [created[0]["id"]]
-                self.store._write("tasks", self.store.tasks())
+                self.store.update_task(created[1]["id"], deps=[created[0]["id"]])
                 seeded = [t["id"] for t in created]
             self.store.append("notifications", {
                 "level": "info", "requires_ack": False,
@@ -395,7 +394,7 @@ class MissionCore:
 
         if action == "pause":
             r = self._add_pause_reason(doc, reason or "manual", reason or "paused by operator request", hard=False)
-            doc = self.store.update_mission(status="paused")
+            doc = self.store.update_mission(status="paused", pause_reasons=doc.get("pause_reasons"))
             self.store.append("notifications", {"level": "warn", "requires_ack": False,
                                                 "subject": f"Mission paused ({r['id']})", "body": r["detail"]})
             out.update({"status": "paused", "pause_reason": r})
@@ -630,9 +629,8 @@ class MissionCore:
                     if any(c["type"] == p["type"] and c["title"] == p["title"] for c in created + injected):
                         continue  # dedupe identical prereqs within one batch
                     pr = self.store.add_task(p)
-                    t["deps"] = t.get("deps", []) + [pr["id"]]
+                    t = self.store.update_task(t["id"], deps=list(t.get("deps", [])) + [pr["id"]])
                     injected.append(pr)
-        self.store._write("tasks", self.store.tasks())
         self._recompute()
         self._audit("task_enqueue", {"count": len(created)}, True, started)
         return {"ok": True, "data": {
@@ -644,6 +642,27 @@ class MissionCore:
     def task_next(self, limit: int = 1, claim: bool = True) -> dict:
         started = time.time()
         doc = self._active()
+        # Stage 7: bounded orphan recovery — a `running` task stale >30 min (the
+        # claiming process died mid-task) is requeued ONCE with an honest event,
+        # within the SAME attempts/max_attempts bounds as any retry. A task that
+        # exhausted its attempts is failed honestly, never silently resurrected.
+        # This never touches tasks in other statuses, and a failed tool call
+        # still cannot kill the mission — only this task's outcome changes.
+        for t in self._recompute():
+            if t["status"] != "running" or _iso_age_minutes(t["updated_at"]) <= 30:
+                continue
+            if int(t.get("attempts", 0)) < int(t.get("max_attempts", 3)):
+                self.store.update_task(t["id"], status="queued",
+                                       error=f"orphaned running task requeued after "
+                                             f"{round(_iso_age_minutes(t['updated_at']))} min (attempt "
+                                             f"{t.get('attempts', 0) + 1}/{t.get('max_attempts', 3)})")
+                self.store.append("events", {"text": f"orphan recovery: {t['id']} requeued "
+                                                     f"(stale running >30 min, attempts remain)"})
+            else:
+                self.store.update_task(t["id"], status="failed",
+                                       error="orphaned running task with exhausted attempts — failed honestly")
+                self.store.append("events", {"text": f"orphan recovery: {t['id']} failed "
+                                                     f"(stale running >30 min, attempts exhausted)"})
         tasks = self._recompute()
         health = self._bridge_health()
         verdict = self._reconcile_budget(health)

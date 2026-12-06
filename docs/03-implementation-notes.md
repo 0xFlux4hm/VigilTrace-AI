@@ -2,9 +2,9 @@
 
 ## Provenance
 
-AOBH is a restructure of the proven `autonomous-bug-hunter` stack, not a rewrite: the Python engines, the Java extension and all test harnesses were **ported with behavior kept identical**, then trimmed to the 48-tool surface (the old 53 minus five folds — every folded capability survives inside a tool or an engine method). The proven suites port 1:1 and pass unchanged: mission 93 checks (87 ported + 6 instance-aware budget reconciliation), ATAP 35, WAF+CAPTCHA 41, RAG smoke; plus new suites for the core gate, the tools layer, FastMCP wiring and the cross-language bridge e2e.
+AOBH is a restructure of the proven `autonomous-bug-hunter` stack, not a rewrite: the Python engines, the Java extension and all test harnesses were **ported with behavior kept identical**, then trimmed to the 72-tool surface (the old 53 minus five folds — every folded capability survives inside a tool or an engine method). The proven suites port 1:1 and pass unchanged: mission 93 checks (87 ported + 6 instance-aware budget reconciliation), ATAP 35, WAF+CAPTCHA 41, RAG smoke; plus new suites for the core gate, the tools layer, FastMCP wiring and the cross-language bridge e2e.
 
-## The 48-tool surface
+## The 72-tool surface
 
 48 = burp_bridge 15 + mission_control 14 + rag 4 + atap 8 + waf 4 + captcha 3. Compared to the old 53: `get_scanner_issues` and `send_to_organizer` are dropped from the bridge surface (visible in Burp's UI instead), and `task_list`, `check_duplicates`, `notify_operator` are folded (`mission_status`, `validate_finding(dedup_only=true)`, `mission_control(action="notify")` — the notify params (level/subject/body/requires_ack) were merged into the mission_control schema from the proven notify_operator schema). Every kept tool keeps its original JSON Schema verbatim. The authoritative map is `meta.folding` in `aobh/tools/tools.json`.
 

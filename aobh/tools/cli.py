@@ -2,7 +2,7 @@
 
 Subcommands:
   serve        run the FastMCP stdio MCP server (loads an optional --env file first)
-  list-tools   print the 48-tool surface (group<TAB>name)
+  list-tools   print the 72-tool surface (group<TAB>name)
   ingest       rebuild the RAG index from the bundled disclosed-reports CSV
   smoke        offline end-to-end smoke — no Burp needed (also scripts/smoke.py)
   doctor       config summary (secrets redacted) + bridge health (non-fatal)
@@ -132,7 +132,7 @@ def main(argv: list[str] | None = None) -> int:
 
     sp = sub.add_parser("serve", help="run the FastMCP stdio MCP server")
     sp.add_argument("--env", default=None, help="optional .env file to load first")
-    sub.add_parser("list-tools", help="print the 48-tool surface (group<TAB>name)")
+    sub.add_parser("list-tools", help="print the 72-tool surface (group<TAB>name)")
     ip = sub.add_parser("ingest", help="rebuild the RAG index from the disclosed-reports CSV")
     ip.add_argument("--csv", default=None)
     ip.add_argument("--index", default="")

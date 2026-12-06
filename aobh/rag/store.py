@@ -42,6 +42,7 @@ from aobh.rag.chunker import STOPWORDS, SYNONYMS, TECH_VOCAB, TOKEN_RE, expand_q
 from aobh.rag.dedup import build_similar_query, tech_terms, title_key, unique_by_link
 from aobh.rag.embeddings import VectorScorer
 from aobh.rag.retriever import InMemoryBM25
+from aobh.rag.hashing import HashingScorer, hashing_enabled
 from aobh.rag.vectorstore import load_jsonl, save_jsonl
 
 __all__ = [
@@ -119,6 +120,17 @@ class ReportCorpus:
         if min_bounty is not None and r.bounty < min_bounty:
             return False
         return True
+
+    def _rerank(self, query: str, rows: list[dict]) -> list[dict]:
+        """Optional hashed-vector rerank (AOBH_RAG_EMBEDDINGS=hashing); default = untouched."""
+        if not hashing_enabled() or not rows:
+            return rows
+        try:
+            scorer = HashingScorer([r["title"] + " " + r.get("vuln_type", "") for r in rows])
+            order = sorted(range(len(rows)), key=lambda i: -scorer.scores(query)[i])
+            return [rows[i] for i in order]
+        except Exception:
+            return rows
 
     def query(self, text: str, vuln_type: str | None = None, program: str | None = None,
               min_upvotes: int = 0, min_bounty: float | None = None,

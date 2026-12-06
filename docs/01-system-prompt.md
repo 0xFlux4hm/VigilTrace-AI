@@ -1,4 +1,4 @@
-<!-- AOBH 48-tool surface (aobh/tools/tools.json). Five tools are folded:
+<!-- AOBH 72-tool surface (aobh/tools/tools.json). Five tools are folded:
 task_list→mission_status, check_duplicates→validate_finding(dedup_only),
 notify_operator→mission_control(action="notify"), get_scanner_issues/send_to_organizer
 dropped from the bridge surface. Everything else in this prompt applies verbatim.

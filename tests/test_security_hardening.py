@@ -8,7 +8,9 @@ verification (existence + SHA-256, honest vocabulary), and closure-gate shape
 compatibility. The bridge is faked; nothing here touches a real network beyond
 127.0.0.1.
 """
+import base64
 import json
+import os
 import time
 from pathlib import Path
 
@@ -126,12 +128,14 @@ def test_budget_increase_requires_signature_decrease_does_not(eng):
 
 def test_hard_pause_requires_signature_soft_does_not(eng):
     mc, signer, d = eng
-    mc._add_pause_reason(mc.store.mission(), "manual", "taking a break", hard=False)
-    mc.store.update_mission(status="paused")
+    doc = mc.store.mission()
+    mc._add_pause_reason(doc, "manual", "taking a break", hard=False)
+    mc.store.update_mission(status="paused", pause_reasons=doc["pause_reasons"])
     res = mc.mission_control(action="resolve_pause", operator_reference="back at it")
     assert res["data"]["status"] == "active"                       # soft pause: self-serve
-    mc._add_pause_reason(mc.store.mission(), "scope_drift", "drifted", hard=True)
-    mc.store.update_mission(status="paused")
+    doc = mc.store.mission()
+    mc._add_pause_reason(doc, "scope_drift", "drifted", hard=True)
+    mc.store.update_mission(status="paused", pause_reasons=doc["pause_reasons"])
     with pytest.raises(MissionError, match="operator_authorization required"):
         mc.mission_control(action="resolve_pause", operator_reference="looks fine to me")
     hard_ids = ",".join(sorted(r["id"] for r in mc._unresolved_hard(mc.store.mission())))
@@ -627,3 +631,154 @@ def test_unified_env_resolution(tmp_path, monkeypatch):
     mgr2 = ProviderManager(order="openai")
     t = mgr2.providers[0].transport
     assert t.api_key == "freellmapi-fallback" and t.model == "auto:smart"
+
+
+# ------------------------------------- Stage 8: vault AEAD + store concurrency --
+def test_vault_v2_roundtrip_and_tamper(tmp_path):
+    from aobh.atap.vault import Vault, VaultError
+    v = Vault(tmp_path / "accounts.json", b"master-key-material")
+    doc = {"accounts": [{"username": "u1", "password": "p", "session_cookies": {"sid": "S"}}],
+           "audit": []}
+    blob = v.encrypt_json(doc)
+    assert blob.startswith("atap-vault-v2:aesgcm:")
+    assert v.decrypt_json(blob) == doc
+    # tamper with the ciphertext → rejected
+    parts = blob.split(":")
+    tampered = base64.b64encode(b"tampered").decode()
+    with pytest.raises(VaultError, match="integrity"):
+        v.decrypt_json(":".join(parts[:4] + [tampered]))
+    # wrong key → rejected
+    v2 = Vault(tmp_path / "other.json", b"wrong-key")
+    with pytest.raises(VaultError, match="integrity"):
+        v2.decrypt_json(blob)
+
+
+def test_vault_v1_migration(tmp_path):
+    """A legacy v1 blob stays readable and is rewritten as v2 on save."""
+    import hashlib, base64, hmac as _hmac, json as _json
+    from aobh.atap.vault import Vault
+    legacy_doc = {"accounts": [{"username": "legacy", "password": "old"}], "audit": []}
+    km = b"same-master-key"
+    salt, nonce = os.urandom(16), os.urandom(16)
+    d = hashlib.scrypt(km + b"atap-vault-v1", salt=salt, n=2**14, r=8, p=1, dklen=64)
+    k_enc, k_mac = d[:32], d[32:]
+    from aobh.core.redact import redact_text  # noqa: F401 (import sanity)
+    def _xor(key, nonce_, data):
+        out = bytearray(len(data))
+        for counter, off in enumerate(range(0, len(data), 32)):
+            blk = _hmac.new(key, nonce_ + counter.to_bytes(8, "big"), hashlib.sha256).digest()
+            for i, b in enumerate(data[off:off + 32]):
+                out[off + i] = b ^ blk[i]
+        return bytes(out)
+    pt = _json.dumps(legacy_doc).encode()
+    ct = _xor(k_enc, nonce, pt)
+    tag = _hmac.new(k_mac, b"atap-vault-v1" + salt + nonce + ct, hashlib.sha256).digest()
+    blob = ":".join(["atap-vault-v1", base64.b64encode(salt).decode(),
+                     base64.b64encode(nonce).decode(), base64.b64encode(ct).decode(),
+                     base64.b64encode(tag).decode()])
+    p = tmp_path / "accounts.json"
+    p.write_text(blob)
+    v = Vault(p, km)
+    assert v.load() == legacy_doc                      # v1 still readable
+    assert v.needs_migration() is True
+    v.save(v.load())                                   # transparent migration
+    assert not v.needs_migration()
+    assert v.load() == legacy_doc                      # v2 roundtrip keeps data
+
+
+def test_store_survives_concurrent_writers(tmp_path):
+    """Two store instances (dashboard + engine pattern) never lose updates."""
+    a, b = MissionStore(tmp_path / "eng"), MissionStore(tmp_path / "eng")
+    a.init_mission("t", "r")
+    a.add_task({"title": "A"}); b.add_task({"title": "B"})
+    assert {t["title"] for t in a.tasks()} == {"A", "B"}
+    assert [t["id"] for t in a.tasks()] == ["T-001", "T-002"]
+    b.update_task("T-001", status="done")
+    a.update_task("T-002", status="running")
+    assert a.get_task("T-001")["status"] == "done"
+    ca, cb = a.add_approval({"title": "x"}), b.add_approval({"title": "y"})
+    assert len(a.approvals()) == 2 and len(b.approvals()) == 2
+
+
+def test_rag_hashing_scorer_off_by_default_and_works_when_enabled(monkeypatch):
+    from aobh.rag.hashing import HashingScorer, hashing_enabled
+    monkeypatch.delenv("AOBH_RAG_EMBEDDINGS", raising=False)
+    assert hashing_enabled() is False
+    monkeypatch.setenv("AOBH_RAG_EMBEDDINGS", "hashing")
+    assert hashing_enabled() is True
+    s = HashingScorer(["IDOR in orders API", "XSS in search"])
+    sc = s.scores("idor orders")
+    assert sc[0] > sc[1]
+
+
+# ------------------------------------- Stage 8: vault AEAD + store concurrency --
+def test_vault_v2_roundtrip_and_tamper(tmp_path):
+    from aobh.atap.vault import Vault, VaultError
+    v = Vault(tmp_path / "accounts.json", b"master-key-material")
+    doc = {"accounts": [{"username": "u1", "password": "p", "session_cookies": {"sid": "S"}}],
+           "audit": []}
+    blob = v.encrypt_json(doc)
+    assert blob.startswith("atap-vault-v2:aesgcm:")
+    assert v.decrypt_json(blob) == doc
+    parts = blob.split(":")
+    tampered = base64.b64encode(b"tampered").decode()
+    with pytest.raises(VaultError, match="integrity"):
+        v.decrypt_json(":".join(parts[:4] + [tampered]))
+    v2 = Vault(tmp_path / "other.json", b"wrong-key")
+    with pytest.raises(VaultError, match="integrity"):
+        v2.decrypt_json(blob)
+
+
+def test_vault_v1_migration(tmp_path):
+    import hashlib, base64, hmac as _hmac, json as _json
+    from aobh.atap.vault import Vault
+    legacy_doc = {"accounts": [{"username": "legacy", "password": "old"}], "audit": []}
+    km = b"same-master-key"
+    salt, nonce = os.urandom(16), os.urandom(16)
+    d = hashlib.scrypt(km + b"atap-vault-v1", salt=salt, n=2**14, r=8, p=1, dklen=64)
+    k_enc, k_mac = d[:32], d[32:]
+    def _xor(key, nonce_, data):
+        out = bytearray(len(data))
+        for counter, off in enumerate(range(0, len(data), 32)):
+            blk = _hmac.new(key, nonce_ + counter.to_bytes(8, "big"), hashlib.sha256).digest()
+            for i, b in enumerate(data[off:off + 32]):
+                out[off + i] = b ^ blk[i]
+        return bytes(out)
+    pt = _json.dumps(legacy_doc).encode()
+    ct = _xor(k_enc, nonce, pt)
+    tag = _hmac.new(k_mac, b"atap-vault-v1" + salt + nonce + ct, hashlib.sha256).digest()
+    blob = ":".join(["atap-vault-v1", base64.b64encode(salt).decode(),
+                     base64.b64encode(nonce).decode(), base64.b64encode(ct).decode(),
+                     base64.b64encode(tag).decode()])
+    p = tmp_path / "accounts.json"
+    p.write_text(blob)
+    v = Vault(p, km)
+    assert v.load() == legacy_doc
+    assert v.needs_migration() is True
+    v.save(v.load())
+    assert not v.needs_migration()
+    assert v.load() == legacy_doc
+
+
+def test_store_survives_concurrent_writers(tmp_path):
+    a, b = MissionStore(tmp_path / "eng"), MissionStore(tmp_path / "eng")
+    a.init_mission("t", "r")
+    a.add_task({"title": "A"}); b.add_task({"title": "B"})
+    assert {t["title"] for t in a.tasks()} == {"A", "B"}
+    assert [t["id"] for t in a.tasks()] == ["T-001", "T-002"]
+    b.update_task("T-001", status="done")
+    a.update_task("T-002", status="running")
+    assert a.get_task("T-001")["status"] == "done"
+    a.add_approval({"title": "x"}); b.add_approval({"title": "y"})
+    assert len(a.approvals()) == 2 and len(b.approvals()) == 2
+
+
+def test_rag_hashing_scorer_off_by_default_and_works_when_enabled(monkeypatch):
+    from aobh.rag.hashing import HashingScorer, hashing_enabled
+    monkeypatch.delenv("AOBH_RAG_EMBEDDINGS", raising=False)
+    assert hashing_enabled() is False
+    monkeypatch.setenv("AOBH_RAG_EMBEDDINGS", "hashing")
+    assert hashing_enabled() is True
+    s = HashingScorer(["IDOR in orders API", "XSS in search"])
+    sc = s.scores("idor orders")
+    assert sc[0] > sc[1]

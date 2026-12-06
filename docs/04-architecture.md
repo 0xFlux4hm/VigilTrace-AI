@@ -8,7 +8,7 @@
 └───────────────▲──────────────────────────────────────────────────────────┘
                 │ stdio MCP (envelope {ok,data}/{ok,error,hint})
 ┌───────────────┴──────────────────────────────────────────────────────────┐
-│ aobh.tools: FastMCP server → registry.dispatch (48 tools, tools.json)    │
+│ aobh.tools: FastMCP server → registry.dispatch (72 tools, tools.json)    │
 │                     │                                                    │
 │             ┌───────┴──────────────────────────────────────────────┐     │
 │             │ aobh.core: config · bridge client · authz gate · utils│    │
