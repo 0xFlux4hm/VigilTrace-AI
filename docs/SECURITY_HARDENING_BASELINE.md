@@ -111,7 +111,7 @@ plan. It is the reference for `SECURITY_HARDENING_REPORT.md`.
 
 | stage | scope | key changes |
 |---|---|---|
-| 2 | privileged approvals + scope | Ed25519 challenge-bound operator authorization (TTL, single-use, binding to mission/operation/target/permission/engagement/expiry); self-approval cryptographically infeasible (agent holds only the public key); deny stays self-serve; budget-increase + hard-pause resolution + `bootstrap_override` scope expansion gated the same way; Python gate runs BEFORE the Java ScopeGuard; transition-guarded approvals; full audit trail. Autonomy unchanged for ordinary in-scope testing. |
+| 2 | privileged approvals + scope | **IMPLEMENTED 2026-12-07.** Ed25519 challenge-bound operator authorization (TTL, single-use, binding to mission/operation/target/permission/engagement/expiry); self-approval cryptographically infeasible (agent holds only the public key); deny stays self-serve; budget-increase + hard-pause resolution + scope expansion gated the same way; Python gate runs BEFORE the Java ScopeGuard; the agent-facing add_to_scope has NO widening switch (`bootstrap_override` stripped, `operator_override` set only post-verify, approved prefix applied to BOTH registries); phase transitions forward-only single-step; audit trail covers target-touching sends (transport-labelled). Autonomy unchanged for ordinary in-scope testing. |
 | 3 | evidence & validation | artifact existence + SHA-256 integrity verification at validation and re-verified at closure; explicit OBSERVED/HYPOTHESIS/POTENTIAL/CONFIRMED/INCONCLUSIVE vocabulary derived by the engine (caller-declared flags can never confirm alone); `raise_issue` requires a validated finding id resolved from the mission store; closure-gate shape fixes. |
 | 4 | dashboard/terminal | Host-header pinning (kills rebinding), Origin/Sec-Fetch-Site + Content-Type checks on writes, token required for non-loopback access incl. the page itself, decided-approval write guard, reaper started + clean shutdown, CSP/X-Frame-Options. Local flow unchanged. |
 | 5 | LLM data protection | `aobh/core/redact.py` (auth headers, cookies, tokens, passwords, PII — structure-preserving); applied to LLM-bound observation/action copies, session logs, daemon summaries, /tmp response files; originals in the engagement ledger untouched. |
@@ -185,11 +185,12 @@ FreeLLMAPI gateway and Burp bridge are live).
    `campaigns{}` copy that is NEVER updated after add), so any
    campaigns-reader (dashboard) sees stale state forever (`queued/0` while the
    queue copy says `failed/4`). Store must keep one source of truth.
-5. **OPEN → Stage 2/3 (audit completeness)** — the mission audit trail
+5. **FIXED in Stage 2 — the mission audit trail**
    (`run_log.jsonl`) recorded 19 rows, ALL bookkeeping (mission/task/coverage);
-   the ~10 target-touching HTTP sends appear nowhere in structured audit —
-   only in the daemon session log. A single authoritative trail must include
-   every target-touching action, labelled by transport (direct/bridge).
+   the ~10 target-touching HTTP sends appeared nowhere in structured audit —
+   only in the daemon session log. Stage 2 closes this: `send_http_request`
+   (transport-labelled: bridge/direct) and `add_to_scope` (gate verdict)
+   now leave `run_log.jsonl` rows from the dispatch path, both transports.
 
 **Runner quota reality (operator constraint, not a defect):** z-ai chat
 sessions cap around 25 turns; cycles ended mid-hunt on the turn budget instead

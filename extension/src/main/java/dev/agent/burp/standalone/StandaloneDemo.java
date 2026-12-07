@@ -73,7 +73,7 @@ public final class StandaloneDemo {
         System.out.println("  health    : curl -s -H 'Authorization: Bearer <token>' " + uri + "/health");
         System.out.println("  scope     : the authorization registry is empty; add a prefix before any send, e.g.");
         System.out.println("             curl -s -H 'Authorization: Bearer <token>' -H 'Content-Type: application/json' \\");
-        System.out.println("               -d '{\"url_prefix\":\"http://127.0.0.1:8080\",\"added_from\":\"demo\",\"bootstrap_override\":true}' \\");
+        System.out.println("               -d '{\"url_prefix\":\"http://127.0.0.1:8080\",\"added_from\":\"demo (operator bootstrap)\",\"operator_override\":true}' \\");
         System.out.println("               " + uri + "/tools/add_to_scope");
         Thread.currentThread().join();
     }

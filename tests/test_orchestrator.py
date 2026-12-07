@@ -464,8 +464,19 @@ def test_orchestrator_end_to_end():
     check("bridge counters synced (50 floor)", r["rows"][0]["used"] >= 50)
     r = mc.mission_control(action="checkpoint", note="pre-report checkpoint")["data"]
     check("checkpoint recorded", r["checkpoint"]["id"] == "C-001")
-    r = mc.mission_control(action="phase", phase="4-validate")["data"]
-    check("phase transition", r["phase"] == "4-validate")
+    # Stage 2 phase guard: one step at a time, never backward — skipping ahead
+    # would dodge the sequence gates of the phases in between.
+    expect_error("phase skip refused",
+                 lambda: mc.mission_control(action="phase", phase="2-prioritize"),
+                 "phase skipped")
+    for _ph in ("1-recon", "2-prioritize", "3-test", "4-validate"):
+        r = mc.mission_control(action="phase", phase=_ph)["data"]
+    check("phase transition (one step at a time)", r["phase"] == "4-validate")
+    r = mc.mission_control(action="phase", phase="5-report")["data"]
+    check("final step allowed", r["phase"] == "5-report")
+    expect_error("phase backward refused",
+                 lambda: mc.mission_control(action="phase", phase="1-recon"),
+                 "phase cannot move backward")
     expect_error("invalid phase refused", lambda: mc.mission_control(action="phase", phase="9-x"), "invalid phase")
     # folded notify_operator: mission_control action="notify" and the kept public method
     r = mc.mission_control(action="notify", level="warn", subject="WAF coverage partial",

@@ -29,7 +29,12 @@ public final class ScopeTools {
         }
     }
 
-    /** {@code add_to_scope}: widens Burp scope and the registry, with provenance. */
+    /** {@code add_to_scope}: registers an in-scope prefix, with provenance.
+     *  Sub-paths of authorized prefixes are always accepted; WIDENING is only
+     *  honored on an operator-authorized call — {@code operator_override} is
+     *  set by the Python privilege gate after it verified an Ed25519-signed
+     *  scope.expansion approval. The agent-facing schema never exposes the
+     *  flag, and any {@code bootstrap_override} sent by a client is ignored. */
     public static final class Add implements Tool {
         @Override
         public String name() {
@@ -40,17 +45,17 @@ public final class ScopeTools {
         public Map<String, Object> handle(ToolContext ctx, Args args) {
             String prefix = args.required("url_prefix");
             String addedFrom = args.required("added_from");
-            boolean bootstrapOverride = args.bool("bootstrap_override", false);
-            String added = ctx.scope().add(prefix, addedFrom, bootstrapOverride);
-            ctx.log("add_to_scope: " + added + " (from: " + addedFrom.trim() + (bootstrapOverride ? ", bootstrap override" : "") + ")");
+            boolean operatorOverride = args.bool("operator_override", false);
+            String added = ctx.scope().add(prefix, addedFrom, operatorOverride);
+            ctx.log("add_to_scope: " + added + " (from: " + addedFrom.trim() + (operatorOverride ? ", operator-authorized widening" : "") + ")");
             return Json.obj(
                     "added", added,
                     "added_from", addedFrom.trim(),
-                    "bootstrap_override", bootstrapOverride,
+                    "operator_override", operatorOverride,
                     "agent_registry", ctx.scope().registry(),
                     "burp_scope_after", ctx.scope().status(List.of(added)).get("burp_scope"),
                     "mismatch_warnings", ctx.scope().status(List.of()).get("mismatch_warnings"),
-                    "reminder", "Only test what this prefix and your authorization cover; sub-paths need no separate entry.");
+                    "reminder", "Only test what this prefix and your authorization cover; sub-paths need no separate entry. Widening needs an operator-signed scope.expansion approval.");
         }
     }
 

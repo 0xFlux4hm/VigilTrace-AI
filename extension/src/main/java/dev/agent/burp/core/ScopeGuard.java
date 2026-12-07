@@ -79,8 +79,10 @@ public final class ScopeGuard {
         boolean narrowing = registry.stream().anyMatch(e -> Urls.covers(String.valueOf(e.get("prefix")), prefix));
         if (!narrowing && !bootstrapOverride) {
             throw new ToolException("prefix_not_authorized",
-                    "Prefix '" + prefix + "' widens the authorized set, and the extension only accepts widening at bootstrap. "
-                            + "Re-declare it with bootstrap_override=true ONLY during Phase 0 when scope.md authorizes it; otherwise stay inside: "
+                    "Prefix '" + prefix + "' widens the authorized set — widening is a privilege boundary this tool cannot do unassisted. "
+                            + "Request it: request_approval(action='scope.expansion', params={url_prefix: '" + prefix + "'}), let the operator "
+                            + "sign the approval in Mission Control, then re-issue add_to_scope with the approved prefix (the Python privilege "
+                            + "gate verifies the signature and sets operator_override). Sub-paths of authorized prefixes need no approval: "
                             + registryPrefixes());
         }
         backend.include(prefix);
