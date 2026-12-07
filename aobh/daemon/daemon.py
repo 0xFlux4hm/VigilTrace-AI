@@ -143,6 +143,32 @@ def remove_target(dir_: str | Path, target: str) -> dict:
     return {"removed": target, "remaining": len(st["queue"])}
 
 
+def requeue_target(dir_: str | Path, target: str, note: str = "") -> dict:
+    """Sanctioned recovery for a failed/blocked campaign (M-20261207-CC00 live
+    gap: only a dead-lease auto-requeue existed, so one failed cycle parked the
+    mission forever unless the operator hand-edited daemon.json).
+
+    Fail-closed by design: a campaign is requeued ONLY from ``failed`` or
+    ``blocked`` state — ``queued`` is already claimable, ``running`` holds a
+    live lease. The daemon still never auto-retries a failed cycle (no infinite
+    loop against the same failure); the requeue is an explicit operator/agent
+    decision, logged and annotated on the record."""
+    st = load_state(dir_)
+    entry = next((e for e in st["queue"] if e["target"] == target), None)
+    if entry is None:
+        raise DaemonError(f"{target!r} not in queue")
+    if entry["state"] not in ("failed", "blocked"):
+        raise DaemonError(f"{target!r} is {entry['state']!r} — requeue applies to "
+                          "failed/blocked campaigns only")
+    entry.update(state="queued", lease=None,
+                 last_result=(note or "requeued by operator — prior failure retained above"))
+    save_state(dir_, st)
+    log(dir_, "campaign_requeued", campaign=entry["id"], target=target,
+        cycles_already=entry["cycles"])
+    return {"requeued": entry["id"], "state": entry["state"],
+            "cycles_already": entry["cycles"]}
+
+
 # ------------------------------------------------------------ preflight ----
 
 def _pid_alive(pid: int | None) -> bool:

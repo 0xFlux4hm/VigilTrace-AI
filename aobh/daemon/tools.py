@@ -50,6 +50,9 @@ def register(engagement_dir: str | None) -> dict[str, Callable]:
                                                  entry, float(core.DEFAULTS["max_scope_age_days"]))[::-1]}}
             if action == "remove":
                 return {"ok": True, "data": core.remove_target(dir_, args.get("target", ""))}
+            if action == "requeue":
+                return {"ok": True, "data": core.requeue_target(dir_, args.get("target", ""),
+                                                                note=args.get("note", ""))}
             if action == "clear":
                 st = core.load_state(dir_)
                 n = len(st["queue"])
@@ -60,7 +63,7 @@ def register(engagement_dir: str | None) -> dict[str, Callable]:
             if action == "list":
                 return {"ok": True, "data": core.queue_list(dir_)}
             return {"ok": False, "error": "bad_action",
-                    "hint": "action must be add | remove | clear | list"}
+                    "hint": "action must be add | remove | requeue | clear | list"}
         except DaemonError as e:
             return {"ok": False, "error": "daemon_queue", "hint": str(e)}
 

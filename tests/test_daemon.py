@@ -168,3 +168,39 @@ def test_run_stops_when_only_blocked_remain(tmp_path):
     out = VigilDaemon(str(tmp_path), runner=_runner_ok(),
                       max_cycles=5).run(max_cycles=5, sleep_seconds=0)
     assert out["cycles"] == 0 and "blocked" in str(out.get("stopped_by", ""))
+
+
+# ---------- requeue (sanctioned failed-campaign recovery, M-20261207-CC00) ----------
+
+
+def test_requeue_failed_campaign(tmp_path):
+    """Found live (M-20261207-CC00): after one failed cycle the campaign sat at
+    `failed` with no sanctioned way back — only a dead-lease auto-requeue
+    existed, so the mission stayed parked until daemon.json was hand-edited.
+    requeue is the explicit operator recovery: failed/blocked → queued, lease
+    cleared, prior cycle count retained, logged as campaign_requeued."""
+    _entry(tmp_path)
+    st = core.load_state(str(tmp_path))
+    st["queue"][0].update(state="failed", cycles=2,
+                          last_result="turn budget exhausted mid-hunt")
+    core.save_state(str(tmp_path), st)
+
+    out = core.requeue_target(str(tmp_path), "target.example.com",
+                              note="requeue after fixing the transport bug")
+    assert out["requeued"] == "C-001" and out["state"] == "queued"
+    assert out["cycles_already"] == 2
+    e = core.load_state(str(tmp_path))["queue"][0]
+    assert e["state"] == "queued" and e["lease"] is None
+    assert "requeue after fixing" in e["last_result"]
+    ev = [json.loads(l) for l in (tmp_path / "daemon_log.jsonl").read_text().splitlines()]
+    assert any(x["event"] == "campaign_requeued" for x in ev)
+
+
+def test_requeue_is_fail_closed_on_live_states(tmp_path):
+    """A queued campaign is already claimable; a running one holds a live lease.
+    Only failed/blocked may be requeued — the API can never clobber live state."""
+    _entry(tmp_path)
+    with pytest.raises(DaemonError, match="is 'queued'"):
+        core.requeue_target(str(tmp_path), "target.example.com")
+    with pytest.raises(DaemonError, match="not in queue"):
+        core.requeue_target(str(tmp_path), "other.example.com")
