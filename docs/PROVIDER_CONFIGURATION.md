@@ -25,3 +25,26 @@ Free-tier reality: free catalogs rotate; FreeLLMAPI is explicitly NOT a producti
 $env:AOBH_LLM_BASE_URL = "http://127.0.0.1:3001/v1"; $env:AOBH_LLM_API_KEY = "freellmapi-…"
 [Environment]::SetEnvironmentVariable("AOBH_LLM_API_KEY", "freellmapi-…", "User")
 ```
+
+## Connecting the daemon to your Burp (production transport)
+
+The extension's **Copy setup commands** button prints exactly the two variables the
+Python side consumes — `BridgeClient` reads them from the environment at first use
+(`aobh/core/bridge.py`), and `load_env_file()` applies the repo-root `.env` (gitignored)
+to every daemon/CLI run:
+
+```bash
+# .env (gitignored — never commit; rotate if it ever leaves your machine)
+BURP_BRIDGE_URL=http://127.0.0.1:8787
+BURP_BRIDGE_TOKEN=<the token from the extension tab>
+```
+
+- The daemon must run **where that URL resolves** — the extension binds loopback by
+  default (a non-loopback bind triggers a WARNING in the tab), so the bridge is
+  reachable from the same machine, or via an SSH tunnel you forward deliberately.
+- Verify: `python3 -m aobh.tools.cli doctor` → `bridge: ok` + tool count.
+- With the bridge up, no lab flags are needed: the agent's full 15-tool Burp surface
+  (proxy history, sitemap, fuzz, Collaborator, `raise_issue` into Burp) works. The
+  `ATAP_ALLOW_DIRECT` lab fallback exists only for bridge-down local labs.
+- The bridge token is a credential: keep it out of chat, issues and reports; use
+  **Generate token → Apply** in the tab to rotate it, then update `.env`.
