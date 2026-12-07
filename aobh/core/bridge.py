@@ -167,10 +167,12 @@ class BridgeClient:
         opener = urllib.request.build_opener(_NoRedirect)
         try:
             with opener.open(req, timeout=max(5, min(timeout, 120))) as resp:
-                return {"status": resp.status, "headers": [(k, v) for k, v in resp.headers.items()],
+                return {"status": resp.status,
+                        "headers": [{"name": k, "value": v} for k, v in resp.headers.items()],
                         "body": resp.read().decode(errors="replace")[:2_000_000], "transport": "direct"}
         except urllib.error.HTTPError as e:
-            return {"status": e.code, "headers": [(k, v) for k, v in e.headers.items()],
+            return {"status": e.code,
+                    "headers": [{"name": k, "value": v} for k, v in e.headers.items()],
                     "body": e.read().decode(errors="replace")[:2_000_000], "transport": "direct"}
         except (urllib.error.URLError, OSError, ValueError) as e:
             raise BridgeError(f"direct request failed ({e})",

@@ -140,3 +140,22 @@ def test_fallback_disabled_by_default(lab, monkeypatch):
     monkeypatch.delenv("ATAP_ALLOW_DIRECT", raising=False)
     out = registry.dispatch("send_http_request", {"url": target + "/probe", "method": "GET"})
     assert out["ok"] is False and "unreachable" in out["error"]
+
+
+def test_direct_headers_use_the_bridge_shape(lab, monkeypatch):
+    """Found live against scanme.nmap.org (M-20261207-CC00, turn 13): the direct
+    fallback returned headers as [(k, v)] tuples while every consumer
+    (waf_fingerprint → classify_response → _header) calls h.get("name") on the
+    bridge's [{name, value}] dicts — AttributeError killed the cycle. The two
+    transports must produce ONE response shape."""
+    from aobh.waf.fingerprint import classify_response
+
+    target, _ = lab
+    monkeypatch.setenv("ATAP_ALLOW_DIRECT", "1")
+    out = registry.dispatch("send_http_request", {"url": target + "/", "method": "GET"})
+    assert out["ok"] is True and out["data"]["transport"] == "direct"
+    resp = out["data"]
+    assert resp["headers"] and all(isinstance(h, dict) and "name" in h and "value" in h
+                                   for h in resp["headers"])
+    c = classify_response(resp)
+    assert c["verdict"] == "normal"
