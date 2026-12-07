@@ -46,12 +46,13 @@ Reference findings: `SECURITY_HARDENING_BASELINE.md` (W1–W24).
 - Optional feature-hashing vector reranker (`aobh/rag/hashing.py`) behind `AOBH_RAG_EMBEDDINGS=hashing` — stdlib, no models/GPU; lexical BM25 remains the default and the fallback. Corpus licensing note: HackerOne disclosure metadata is public research material — retrieval is knowledge, never authorization; reports are not copied into new targets.
 
 ### Stage 11 — CI + regression
-- `.github/workflows/ci.yml`: pytest (with the Java-bridge suite skippable when no JDK/jar), manifest consistency check, ruff lint, pip-audit. Java compilation requires JDK17 — documented as a manual step (`make build-extension`, 76-check self-test); no Java source changes were needed for this upgrade (provenance rides the existing tool arguments), so the prebuilt jar remains authoritative.
+- `.github/workflows/ci.yml`: pytest (with the Java-bridge suite skippable when no JDK/jar), manifest consistency check, ruff lint, pip-audit. Java compilation is verified with the JDK 21 on PATH (`make build-extension`, 76-check self-test in all 3 modes); no Java source changes were needed for this upgrade (provenance rides the existing tool arguments), and the freshly built jar is authoritative.
 
 ## Honest remaining items
 
-1. **Java recompile** needs JDK17 (not available in this environment). No Java source was modified; the prebuilt jar is unchanged and the integration test passes against it.
+1. ~~**Java recompile** needs JDK17~~ **RESOLVED** — the extension was rebuilt with the JDK 21 on PATH (`make build-extension`, recipe fixed: optional `--jdk`/`--api-jar`/`--test-java` args no longer break the target) and the self-test passes **76/76 checks in all 3 modes** (classes+API, standalone classes, packaged jar). No Java source was modified; the freshly built jar is the authoritative one.
 2. **Perfect human-proofing is impossible for a same-user AI with full read access** — the Ed25519 design closes the practical hole (the agent cannot forge a signature), but a full-local malicious process is outside any local trust boundary. Documented in AUTONOMY_AND_AUTHORIZATION.md.
-3. `gen_docs.py`'s regenerated docs/02-tools.md header can still read stale until rerun after manifest edits (`make docs`).
+3. ~~`gen_docs.py` header staleness~~ **RESOLVED** — `make docs` was rerun after the last manifest state; docs/02-tools.md now reflects the current 72-tool manifest.
 4. The `_CMD` transport and `z-ai` CLI health are checked lazily (first call), not probed upfront — acceptable, documented.
 5. Secrets management for remote dashboard access is token-based; TLS termination (e.g., a reverse proxy) is an operator concern, documented.
+6. **Full live LLM dress rehearsal** (one real daemon cycle against a benign target, watched on Mission Control) needs a real provider credential in the environment — the pipeline is otherwise proven by the mock-path tests, the 41-check dashboard smoke and the browser walkthrough.

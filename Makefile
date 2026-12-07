@@ -15,7 +15,7 @@ server-smoke:
 	$(PY) -m aobh.tools.server --list-tools | wc -l
 
 build-extension:
-	$(PY) extension/build.py --test --jdk $(JDK) --api-jar $(API_JAR) --test-java $(JAVA)
+	$(PY) extension/build.py --test $(if $(JDK),--jdk $(JDK)) $(if $(API_JAR),--api-jar $(API_JAR)) $(foreach j,$(JAVA),--test-java $(j))
 
 docs:
 	$(PY) scripts/gen_docs.py
