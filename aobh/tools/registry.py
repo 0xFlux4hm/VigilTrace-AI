@@ -22,9 +22,12 @@ every engine package registered against.
 from __future__ import annotations
 
 import json
+import os
+from dataclasses import asdict
 from pathlib import Path
 from typing import Callable
 
+from aobh.core.authz import ScopeRegistry
 from aobh.core.bridge import BridgeClient, BridgeError
 from aobh.core.config import get_config
 
@@ -62,6 +65,95 @@ def bridge_client() -> BridgeClient:
     if _bridge_client is None:
         _bridge_client = BridgeClient()
     return _bridge_client
+
+
+def _lab_scope_registry() -> ScopeRegistry:
+    """The engagement's LOCAL scope registry (<engagement>/scope.json). The
+    Burp extension owns scope in production; this file is its lab stand-in."""
+    return ScopeRegistry(Path(get_config().engagement_dir) / "scope.json")
+
+
+def _lab_fallback(name: str, args: dict) -> dict | None:
+    """LOCAL LABS ONLY (ATAP_ALLOW_DIRECT=1) — bridge down, two tools keep
+    working so a rehearsal/lab run is not dead on arrival:
+
+      * send_http_request → BridgeClient.request(), which falls back to direct
+        HTTP and flags every result transport=direct. Scope is re-enforced
+        HERE against the LOCAL registry first: the extension normally gates
+        sends, so the fallback must never become a scope bypass (fail closed
+        on an empty/corrupt registry — ScopeRegistry refuses by default).
+      * get_scope → answered from the same local registry, source-labelled.
+      * raise_issue → recorded into the engine's own findings ledger (the
+        dashboard's Findings panel) with source="lab_fallback" — the hunt's
+        results are never lost just because Burp is down; no Burp issue is
+        created and the record says so.
+
+    Every other bridge tool stays bridge-only (a clean error envelope)."""
+    if os.environ.get("ATAP_ALLOW_DIRECT") != "1":
+        return None
+    scope = _lab_scope_registry()
+    if name == "get_scope":
+        urls = args.get("check_urls") or []
+        return {"ok": True, "data": {
+            "scope": [asdict(e) for e in scope.entries],
+            "exclusions": list(scope.exclusions),
+            "checks": [{"url": u, "in_scope": scope.covers(u)} for u in urls],
+            "source": "local_scope_registry"},
+            "note": "bridge down — served from the LOCAL scope registry (lab mode)"}
+    if name == "send_http_request":
+        url = str(args.get("url") or "")
+        if not url:
+            return {"ok": False, "error": "bad_arguments", "hint": "send_http_request needs url"}
+        if not scope.covers(url):
+            return {"ok": False, "error": "out_of_scope",
+                    "hint": f"{url} is not covered by the local scope registry — "
+                            "an operator must add it (with the authorization "
+                            "reference) before the lab fallback may touch it."}
+        try:
+            data = bridge_client().request(
+                str(args.get("method") or "GET"), url,
+                headers=args.get("headers") or [], body=args.get("body"),
+                note=str(args.get("note") or ""),
+                timeout=int(args.get("timeout_seconds") or 60))
+            return {"ok": True, "data": data, "note": "lab fallback — direct transport, not Burp-proxied"}
+        except BridgeError as e:
+            return {"ok": False, "error": e.error, "hint": e.hint or str(e)}
+        except Exception as e:  # never crash the server on one call
+            return {"ok": False, "error": "direct_request_failed",
+                    "hint": f"{type(e).__name__}: {e}"[:300]}
+    if name == "raise_issue":
+        # The privilege gate binds raise_issue to a validated/confirmed finding
+        # (Stage 2/3). The lab fallback enforces the SAME binding against the
+        # LOCAL ledger — lab mode never lowers the bar, it relocates the check.
+        from aobh.orchestrator.store import MissionStore
+        store = MissionStore(get_config().engagement_dir)
+        vid = str(args.get("validated_finding_id") or "")
+        src = next((f for f in store.findings() if f["id"] == vid), None) if vid else None
+        if not src or src.get("status") not in ("validated", "confirmed"):
+            return {"ok": False, "error": "issue_requires_validated_finding", "gated": True,
+                    "hint": "raise_issue needs validated_finding_id of a finding whose "
+                            "status is validated or confirmed — lab mode checks the same "
+                            "binding against the local ledger."}
+        url = str(args.get("url") or "")
+        if url and not scope.covers(url):
+            return {"ok": False, "error": "out_of_scope",
+                    "hint": f"{url} is not covered by the local scope registry — "
+                            "an operator must add it before findings may reference it."}
+        rec = store.add_finding({
+            "title": str(args.get("title") or "unlabeled issue"),
+            "severity": str(args.get("severity") or "unrated"),
+            "status": "raised",
+            "target": url,
+            "vuln_class": str(args.get("issue_type") or args.get("vuln_class") or "unknown"),
+            "detail": str(args.get("description") or ""),
+            "evidence": args.get("evidence") or [],
+            "validated_finding_id": vid,
+            "source": "lab_fallback (bridge down) — engine ledger record, no Burp issue created"})
+        return {"ok": True, "data": {"recorded_local": True, "finding_id": rec["id"],
+                                     "burp_issue": False},
+                "note": "lab fallback — finding recorded to findings.json; "
+                        "create the Burp issue manually if needed"}
+    return None
 
 
 def local_handlers() -> dict[str, Callable[[dict], dict]]:
@@ -119,10 +211,19 @@ def dispatch(name: str, arguments: dict | None) -> dict:
         args = dict(arguments or {})
         gate = _privileged_bridge_gate(name, args)
         if gate is not None:
+            # Lab mode may serve the privileged call from the LOCAL ledger, but
+            # only if the fallback enforces the same binding (it re-checks the
+            # validated_finding_id itself); otherwise the gate stands.
+            lab = _lab_fallback(name, args) if os.environ.get("ATAP_ALLOW_DIRECT") == "1" else None
+            if lab is not None:
+                return lab
             return gate
         try:
             return bridge_client().call(name, args)
         except BridgeError as e:
+            lab = _lab_fallback(name, args)
+            if lab is not None:
+                return lab
             return {"ok": False, "error": e.error,
                     "hint": e.hint or "Is Burp running with the AI Agent Bridge extension? "
                                       "Set BURP_BRIDGE_URL and BURP_BRIDGE_TOKEN."}
