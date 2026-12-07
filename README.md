@@ -278,3 +278,30 @@ java -jar extension/build/burp-agent-bridge.jar --serve --port 8799 --token <16+
 - Accounts ≤3 per target, credentials encrypted at rest, disclosed + cleaned up at close-out (`atap_cleanup`).
 
 The RAG dataset is public disclosure data (attribution + license: `aobh/rag/data/SOURCE.md`). MIT license — see `LICENSE` for the authorized-testing notice.
+
+## Security & autonomy (hardening upgrade)
+
+VigilTrace is an autonomous hunter: ordinary recon, in-scope testing, evidence
+collection and validation require **no** human approval. Human authorization is
+reserved for genuine privilege boundaries only — scope expansion, budget
+raises, hard-pause resolution, and approval decisions — and each of those is
+gated by an **Ed25519 challenge-bound operator signature** issued by the
+Mission Control dashboard (private key lives only in the dashboard process;
+challenges expire in 15 minutes and are single-use). Blocks are reroutes, never
+halts. Details: [docs/AUTONOMY_AND_AUTHORIZATION.md](docs/AUTONOMY_AND_AUTHORIZATION.md).
+
+Other hardening highlights: evidence artifacts are verified (existence +
+SHA-256) before a finding can read CONFIRMED — caller-declared flags can never
+self-confirm; the dashboard pins the Host header, requires same-origin/token
+guards and never serves the token to unauthenticated remote clients; everything
+sent to LLM providers passes `aobh/core/redact.py` (sanitized copies only, the
+engagement ledger keeps originals); the headless agent fails over across
+configured providers with cooldowns and preserved context; the vault is
+AES-256-GCM with legacy migration; the mission store uses cross-process
+locking. Full audit: [docs/SECURITY_HARDENING_REPORT.md](docs/SECURITY_HARDENING_REPORT.md) ·
+baseline: [docs/SECURITY_HARDENING_BASELINE.md](docs/SECURITY_HARDENING_BASELINE.md) ·
+ops: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/PROVIDER_CONFIGURATION.md](docs/PROVIDER_CONFIGURATION.md).
+
+Tests: `python3 -m pytest tests/ -q` (the real-Java-bridge integration test
+auto-skips when `extension/build/burp-agent-bridge.jar` is absent; build it
+with JDK17 via `python3 extension/build.py --test`).

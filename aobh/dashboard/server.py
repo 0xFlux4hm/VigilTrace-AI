@@ -686,7 +686,8 @@ def serve(engagement_dir: str | Path, host: str = "127.0.0.1", port: int = 8391,
           bridge_client=None) -> int:
     """Blocking serve loop (terminal manager + agent bus live inside)."""
     engagement_dir = Path(engagement_dir).resolve()
-    handler = make_handler(engagement_dir, bridge_client)
+    manager = TerminalManager(default_cwd=str(_REPO_ROOT))
+    handler = make_handler(engagement_dir, bridge_client, manager=manager)
     httpd = ThreadingHTTPServer((host, port), handler)
     bound = httpd.server_address[1]
     print(f"AOBH Mission Control — engagement {engagement_dir}")

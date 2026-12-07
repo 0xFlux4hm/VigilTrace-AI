@@ -97,6 +97,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         mcp = build_mcp()
         tools = asyncio.run(mcp.list_tools())
+        surface = len(manifest()["tools"])
         if len(tools) != surface:
             raise RuntimeError(f"FastMCP registered {len(tools)} tools, expected {surface} (manifest)")
         mcp.run()  # stdio

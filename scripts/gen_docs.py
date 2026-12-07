@@ -23,14 +23,15 @@ def main() -> int:
     doc = json.loads(MANIFEST.read_text(encoding="utf-8"))
     meta = doc["meta"]
     lines = [
-        f"# AOBH tool surface ({len(manifest[\"tools\"])} tools)",
+        f"# AOBH tool surface ({len(doc['tools'])} tools)",
         "",
         f"Generated from `aobh/tools/tools.json` v{meta.get('version', '1.0.0')} — the source of truth.",
         "all registered groups; every tool keeps the JSON Schema of the proven implementation it wraps.",
         "Folded tools are listed at the bottom.",
         "",
     ]
-    for group, count in meta["groups"].items():
+    for group, info in meta["groups"].items():
+        count = info["count"] if isinstance(info, dict) else info
         lines += [f"## {group} ({count})", "", "| Tool | Summary | Required args |", "|---|---|---|"]
         for t in doc["tools"]:
             if t["group"] != group:

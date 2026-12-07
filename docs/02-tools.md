@@ -1,8 +1,21 @@
-# AOBH tool surface (48 tools)
+# AOBH tool surface (72 tools)
 
 Generated from `aobh/tools/tools.json` v1.0.0 — the source of truth.
-Six groups; every tool keeps the JSON Schema of the proven implementation it wraps.
+all registered groups; every tool keeps the JSON Schema of the proven implementation it wraps.
 Folded tools are listed at the bottom.
+
+## atap (8)
+
+| Tool | Summary | Required args |
+|---|---|---|
+| `atap_policy_check` | Determine whether autonomous test-account provisioning is permitted for the target. | — |
+| `atap_create_account` | Create a test account on an in-scope target: generates credentials (username, strong random password, strategy-appropriate email), submits the signup… | target, authorization_reference |
+| `atap_verify_account` | Complete email verification for a provisioned account: waits for the confirmation mail (catcher or IMAP strategy), extracts the verification link, cl… | account_id |
+| `atap_login` | Authenticate a provisioned account through the Burp bridge and capture the session (Set-Cookie pairs and/or bearer/JWT token from the response) into … | account_id |
+| `atap_get_session` | Return ready-to-use session material for an account (Cookie header string, Authorization bearer) so hunting tools (send_http_request / modify_and_res… | account_id |
+| `atap_account_health` | Maintenance: validate an account's session still works (authenticated GET through the bridge); on 401/403 optionally re-login once and re-check. | — |
+| `atap_list_accounts` | List every provisioned test account with lifecycle status (planned → created → awaiting_verification → verified → active → expired → locked → human_a… | — |
+| `atap_cleanup` | End-of-engagement lifecycle management (checkpoint A-3): attempt authenticated self-service deletion/deactivation for each account through the bridge… | — |
 
 ## burp_bridge (15)
 
@@ -23,6 +36,23 @@ Folded tools are listed at the bottom.
 | `get_collaborator_payload` | Generates Burp Collaborator payload(s) — unique hostnames that record out-of-band interactions (DNS, HTTP, SMTP) from the target. | — |
 | `poll_collaborator` | Polls Collaborator for interactions recorded against generated payloads. | — |
 | `raise_issue` | Registers a VALIDATED finding as a real issue in Burp (site map issues list + extension log) with full evidence attached. | title, severity, confidence, url, description |
+
+## captcha (3)
+
+| Tool | Summary | Required args |
+|---|---|---|
+| `captcha_detect` | Detect and classify a CAPTCHA/challenge from a page: reCAPTCHA v2/v3, hCaptcha, Turnstile, GeeTest or custom — with the sitekey extracted and the san… | — |
+| `captcha_solve` | Get a CAPTCHA token via a sanctioned strategy. | challenge |
+| `captcha_test_bypass` | Test whether the TARGET actually validates CAPTCHA tokens server-side — not a solver. | url |
+
+## daemon (4)
+
+| Tool | Summary | Required args |
+|---|---|---|
+| `daemon_queue` | Layer 13 campaign queue: add/remove/list/clear targets. | — |
+| `daemon_status` | Layer 13 readout: daemon pid liveness, kill-switch state, the priority-ordered queue, per-campaign cycles/state/last_result, today's budget spend and… | — |
+| `daemon_start` | Start the detached unattended loop (python3 -m aobh. | — |
+| `daemon_stop` | Stop unattended operations: writes the DAEMON_STOP kill switch (checked before every cycle) and SIGTERMs the running daemon. | — |
 
 ## mission_control (16)
 
@@ -45,6 +75,23 @@ Folded tools are listed at the bottom.
 | `sequence_next` | Layer 11 sequence gate: returns the mission phase (0-bootstrap. | — |
 | `closure_check` | The 7-condition closure gate: coverage complete, tamper ladder complete, OOB final poll, >=2 auth contexts, evidence refs, validator sign-off on high… | — |
 
+## novelty (5)
+
+| Tool | Summary | Required args |
+|---|---|---|
+| `class_matrix_status` | Layer 14 accounting over the 45-class matrix (25 mechanical / 14 heuristic / 6 hypothesis_only): per-class tested / n_a(justified) / untested against… | — |
+| `anomaly_scan` | Layer 14 anomaly engine over recorded observations (explicit list, or classified tamper. | — |
+| `hypothesis_propose` | Add a falsifiable hypothesis to the Layer 14 board: class_hint, target, a real rationale (required), probe_plan, tier. | class_hint, target, rationale |
+| `hypothesis_next` | Claim the most tractable proposed hypothesis (tier rank, then age), move it to in_testing and return its probe plan for execution through the Layer 1… | — |
+| `hypothesis_resolve` | Resolve a hypothesis: confirmed (evidence refs REQUIRED — then validate_finding, never a direct claim), rejected, or noise. | hypothesis_id, outcome |
+
+## oob (2)
+
+| Tool | Summary | Required args |
+|---|---|---|
+| `oob_register` | Register out-of-band payloads (Burp Collaborator via the bridge) with TTL + correlation bookkeeping in oob. | — |
+| `oob_poll` | Poll registered OOB payloads and correlate interactions back to the probes that planted them; records polls in oob. | — |
+
 ## rag (4)
 
 | Tool | Summary | Required args |
@@ -54,35 +101,15 @@ Folded tools are listed at the bottom.
 | `rag_pattern_stats` | Aggregate statistics over the disclosed-report corpus: vulnerability-type heat map with count, median upvotes, paid share, average and max bounty, an… | — |
 | `rag_playbook` | Build a playbook seed for a concrete hypothesis: retrieves the closest field-proven disclosed reports (min 2 upvotes), extracts the dominant vuln typ… | hypothesis |
 
-## atap (8)
+## rev (5)
 
 | Tool | Summary | Required args |
 |---|---|---|
-| `atap_policy_check` | Determine whether autonomous test-account provisioning is permitted for the target. | — |
-| `atap_create_account` | Create a test account on an in-scope target: generates credentials (username, strong random password, strategy-appropriate email), submits the signup… | target, authorization_reference |
-| `atap_verify_account` | Complete email verification for a provisioned account: waits for the confirmation mail (catcher or IMAP strategy), extracts the verification link, cl… | account_id |
-| `atap_login` | Authenticate a provisioned account through the Burp bridge and capture the session (Set-Cookie pairs and/or bearer/JWT token from the response) into … | account_id |
-| `atap_get_session` | Return ready-to-use session material for an account (Cookie header string, Authorization bearer) so hunting tools (send_http_request / modify_and_res… | account_id |
-| `atap_account_health` | Maintenance: validate an account's session still works (authenticated GET through the bridge); on 401/403 optionally re-login once and re-check. | — |
-| `atap_list_accounts` | List every provisioned test account with lifecycle status (planned → created → awaiting_verification → verified → active → expired → locked → human_a… | — |
-| `atap_cleanup` | End-of-engagement lifecycle management (checkpoint A-3): attempt authenticated self-service deletion/deactivation for each account through the bridge… | — |
-
-## waf (4)
-
-| Tool | Summary | Required args |
-|---|---|---|
-| `waf_fingerprint` | Classify the WAF/CDN in front of a target from one benign response: vendor (Cloudflare, Akamai, Imperva, F5, AWS WAF, ModSecurity, Sucuri, Fastly, . | — |
-| `waf_probe` | Run the capped inert probe battery (single GETs, dummy param, non-executing payload strings — . | target |
-| `waf_adapt` | Given a blocked request, produce a RANKED list of WAF-normalization transformations (UA normalization, IP-header tricks, X-Original-URL/X-Rewrite-URL… | request |
-| `waf_test_bypass` | Apply selected transformations to a blocked request and send each variant through the bridge (annotated 'WAF bypass test [id]'), comparing against th… | request, transform_ids |
-
-## captcha (3)
-
-| Tool | Summary | Required args |
-|---|---|---|
-| `captcha_detect` | Detect and classify a CAPTCHA/challenge from a page: reCAPTCHA v2/v3, hCaptcha, Turnstile, GeeTest or custom — with the sitekey extracted and the san… | — |
-| `captcha_solve` | Get a CAPTCHA token via a sanctioned strategy. | challenge |
-| `captcha_test_bypass` | Test whether the TARGET actually validates CAPTCHA tokens server-side — not a solver. | url |
+| `rev_asset_pull` | Layer 15 asset store: pull in-scope JS/CSS bundles through the bridge (scope-gated, annotated 'REV asset pull'), content-addressed under rev/assets/ … | urls |
+| `rev_sourcemap_fetch` | Layer 15 source-map recovery: fetch + parse . | — |
+| `rev_js_mine` | Layer 15 offline JS mining: endpoints, parameter names, masked secret candidates (report_only law — never used), client-side role gates, source-map r… | — |
+| `rev_api_probe` | Layer 15 budgeted API-surface battery on one endpoint: OPTIONS method discovery, method walk (POST/PUT/PATCH/DELETE), malformed-body error elicitatio… | url |
+| `rev_model` | Layer 15 app model readout: show (raw model), render (markdown readout with live-confirmation state), gaps (unconfirmed endpoints, unclassified ID sc… | — |
 
 ## tamper (4)
 
@@ -93,12 +120,21 @@ Folded tools are listed at the bottom.
 | `res_diff` | Normalized field-level diff of two responses (baseline vs tampered or any pair): volatile fields stripped, lists sorted, per-field added/removed/chan… | source_a, source_b |
 | `param_discover` | Hidden-parameter mining on a request: probes a candidate wordlist (debug, verbose, admin, internal, . | note |
 
-## oob (2)
+## veteran (2)
 
 | Tool | Summary | Required args |
 |---|---|---|
-| `oob_register` | Register out-of-band payloads (Burp Collaborator via the bridge) with TTL + correlation bookkeeping in oob. | — |
-| `oob_poll` | Poll registered OOB payloads and correlate interactions back to the probes that planted them; records polls in oob. | — |
+| `veteran_prioritize` | Veteran scoring of a surface inventory [{url, params?, authenticated?, hints?}] into a ranked hit-list with reasons (money paths, ID-like params, aut… | surface |
+| `playbook_lookup` | The 10-year-operator playbook entry for a feature type (payment, auth, sso, upload, admin, graphql, webhook, profile, search, export, messaging, api,… | feature |
+
+## waf (4)
+
+| Tool | Summary | Required args |
+|---|---|---|
+| `waf_fingerprint` | Classify the WAF/CDN in front of a target from one benign response: vendor (Cloudflare, Akamai, Imperva, F5, AWS WAF, ModSecurity, Sucuri, Fastly, . | — |
+| `waf_probe` | Run the capped inert probe battery (single GETs, dummy param, non-executing payload strings — . | target |
+| `waf_adapt` | Given a blocked request, produce a RANKED list of WAF-normalization transformations (UA normalization, IP-header tricks, X-Original-URL/X-Rewrite-URL… | request |
+| `waf_test_bypass` | Apply selected transformations to a blocked request and send each variant through the bridge (annotated 'WAF bypass test [id]'), comparing against th… | request, transform_ids |
 
 ## Folded tools (capability preserved, not exposed separately)
 
