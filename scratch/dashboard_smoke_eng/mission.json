@@ -1,0 +1,36 @@
+{
+ "version": 1,
+ "mission_id": "M-20261207-B180",
+ "target": "https://api.example.com",
+ "authorization_reference": "smoke contract",
+ "program_url": "",
+ "status": "active",
+ "phase": "0-bootstrap",
+ "created_at": "2026-12-07T04:54:33Z",
+ "updated_at": "2026-12-07T04:54:35Z",
+ "budgets": {
+  "max_requests": 600,
+  "max_fuzz_requests": 200,
+  "max_session_minutes": 240,
+  "max_tool_calls": 500
+ },
+ "counters": {
+  "requests_sent": 12,
+  "fuzz_requests": 0,
+  "tool_calls": 4,
+  "session_started_at": "2026-12-07T04:54:33Z",
+  "last_activity": "2026-12-07T04:54:35Z"
+ },
+ "pause_reasons": [
+  {
+   "id": "P-001",
+   "type": "smoke",
+   "hard": false,
+   "detail": "smoke",
+   "raised_at": "2026-12-07T04:54:35Z",
+   "resolved_at": null
+  }
+ ],
+ "checkpoints": [],
+ "end_summary": null
+}

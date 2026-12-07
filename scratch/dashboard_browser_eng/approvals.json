@@ -1,0 +1,14 @@
+[
+ {
+  "id": "APR-001",
+  "title": "Tier-2 task T-1: fuzz auth endpoint",
+  "detail": "browser-smoke approval — click Approve",
+  "block_task_id": "T-1",
+  "status": "approved",
+  "requested_at": "2026-12-07T04:54:59Z",
+  "decided_at": "2026-12-07T04:55:36Z",
+  "decided_by": "operator (Ed25519 verified · 42fa32d790b770216b5514fb626487cc)",
+  "note": "",
+  "auth_sig": ""
+ }
+]

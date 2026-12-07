@@ -1,0 +1,14 @@
+[
+ {
+  "id": "APR-001",
+  "title": "smoke approval",
+  "detail": "for the approve flow",
+  "block_task_id": "T-1",
+  "status": "approved",
+  "requested_at": "2026-12-07T04:54:33Z",
+  "decided_at": "2026-12-07T04:54:35Z",
+  "decided_by": "operator (Ed25519 verified · 8ec93a44cb28b549d1a7917fd11124fe)",
+  "note": "",
+  "auth_sig": ""
+ }
+]

@@ -13,7 +13,7 @@ PAGE_TEMPLATE = """<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AOBH — Mission Control</title>
-<script>var BOOT = __BOOTSTRAP__;</script>
+<script nonce="__NONCE__">var BOOT = __BOOTSTRAP__;</script>
 <style>
   :root{
     --bg:#0a0e14; --panel:#10161f; --panel2:#0d131b; --line:#1c2531;
@@ -420,7 +420,7 @@ PAGE_TEMPLATE = """<!doctype html>
   </div><!-- /shell -->
 </div>
 
-<script>
+<script nonce="__NONCE__">
 (function(){
 "use strict";
 var paused=false, hist=[], lastState=null, isDemo=false;

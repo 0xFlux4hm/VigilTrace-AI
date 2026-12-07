@@ -1,0 +1,3 @@
+{"id": "N-001", "created_at": "2026-12-07T04:54:33Z", "level": "low", "text": "smoke notification"}
+{"id": "N-002", "created_at": "2026-12-07T04:54:35Z", "level": "warn", "requires_ack": false, "subject": "Mission paused (P-001)", "body": "smoke"}
+{"id": "N-003", "created_at": "2026-12-07T04:54:35Z", "level": "warn", "requires_ack": false, "subject": "Mission paused (P-001)", "body": "smoke"}

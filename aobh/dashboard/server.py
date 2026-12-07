@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import json
 import queue
+import secrets
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -99,6 +100,10 @@ def make_handler(engagement_dir: Path, bridge_client=None, token: str | None = N
             return self.client_address[0] if self.client_address else ""
 
         def _page(self) -> None:
+            # A fresh nonce per render: the page's two inline scripts (BOOT +
+            # the app) are the only inline scripts allowed by CSP. Without it
+            # browsers would refuse to execute them and the UI would never boot.
+            nonce = secrets.token_urlsafe(24)
             shells = detect_shells()
             boot = {"token": token, "engagement_dir": str(engagement_dir),
                     "shells": shells, "default_shell": default_shell_id(shells),
@@ -106,11 +111,11 @@ def make_handler(engagement_dir: Path, bridge_client=None, token: str | None = N
                                "idle_timeout_s": manager.idle_timeout_s}}
             html = (PAGE_TEMPLATE
                     .replace("__BOOTSTRAP__", json.dumps(boot, ensure_ascii=False))
-                    .replace("__TOKEN__", token))
-            # CSP: our own page + the xterm CDN only; framed embedding refused.
+                    .replace("__NONCE__", nonce))
+            # CSP: our own scripts (nonce) + the xterm CDN only; framed embedding refused.
             self._send(200, html.encode("utf-8"), "text/html; charset=utf-8", extra={
                 "Content-Security-Policy": ("default-src 'self'; "
-                                            "script-src 'self' https://cdn.jsdelivr.net; "
+                                            f"script-src 'self' 'nonce-{nonce}' https://cdn.jsdelivr.net; "
                                             "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
                                             "connect-src 'self' ws: wss:; "
                                             "frame-ancestors 'none'; base-uri 'self'"),
@@ -189,7 +194,7 @@ def make_handler(engagement_dir: Path, bridge_client=None, token: str | None = N
                                         "note": "local server info; pages embed the token at render time"})
             return self._json(404, {"ok": False, "error": "not_found", "hint":
                                     "GET / /state /healthz /api/shells /api/terminal "
-                                    "/api/agent/events /api/providers /api/freellmapi/status"})
+                                    "/api/agent/events /api/providers /api/freellmapi/status /api/server"})
 
         def do_POST(self) -> None:
             path = self.path.split("?", 1)[0]
