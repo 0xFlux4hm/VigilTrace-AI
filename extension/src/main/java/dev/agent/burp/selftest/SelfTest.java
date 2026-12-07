@@ -598,6 +598,14 @@ public final class SelfTest {
             }
         });
         check("settings tab: builds without a display", panel.component() != null, "");
+        javax.swing.JComponent hint = SettingsPanel.hintComponent(
+                "Applies to every request the bridge sends. Default 2.");
+        check("settings tab: hints are plain text (no HTML markup), word-wrapped at a fixed width",
+                hint instanceof javax.swing.JTextArea && ((javax.swing.JTextArea) hint).getLineWrap()
+                        && !((javax.swing.JTextArea) hint).isEditable()
+                        && ((javax.swing.JTextArea) hint).getText().indexOf('<') < 0
+                        && hint.getPreferredSize().width == 250,
+                String.valueOf(hint.getPreferredSize()));
         panel.setFields("tok", "127.0.0.1", "8787", "2");
         panel.clickApply();
         check("settings tab: Apply hands the four fields to the extension", "tok|127.0.0.1|8787|2".equals(applied[0]), String.valueOf(applied[0]));

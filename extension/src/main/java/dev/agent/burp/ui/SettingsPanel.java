@@ -47,6 +47,7 @@ public final class SettingsPanel {
     }
 
     private static final int ACTIVITY_LINES = 10;
+    private static final int HINT_WIDTH = 250;
     private static final Color STATE_OK = new Color(27, 122, 62);
     private static final Color STATE_BAD = new Color(160, 34, 34);
 
@@ -136,14 +137,35 @@ public final class SettingsPanel {
         c.weightx = 1.0;
         root.add(field, c);
         if (hint != null && !hint.isEmpty()) {
+            field.setToolTipText(hint);            // plain text — no markup anywhere
             c.gridx = 2;
             c.fill = GridBagConstraints.NONE;
             c.weightx = 0.0;
-            JLabel hintLabel = new JLabel("<html><body style='width: 250px'>" + hint + "</body></html>");
-            hintLabel.setForeground(hintLabel.getForeground().darker());
-            root.add(hintLabel, c);
+            root.add(hintComponent(hint), c);
         }
         return y + 1;
+    }
+
+    /** One hint as a PLAIN-TEXT, word-wrapped label of a fixed column width.
+     *  Burp's bundled JRE rendered Swing HTML markup as raw text — the operator
+     *  saw literal {@code <html><body …>} beside every field, and the unwrapped
+     *  line pushed the Apply button off the window. Hints therefore never rely
+     *  on HTML: the same words in every runtime, wrapped at {@value #HINT_WIDTH}px,
+     *  and the same text doubles as the field's tooltip. */
+    public static JComponent hintComponent(String hint) {
+        JTextArea area = new JTextArea(hint);
+        area.setLineWrap(true);
+        area.setWrapStyleWord(true);
+        area.setEditable(false);
+        area.setFocusable(false);
+        area.setOpaque(false);
+        area.setFont(area.getFont().deriveFont(Font.PLAIN, area.getFont().getSize2D() - 1f));
+        area.setForeground(area.getForeground().darker());
+        area.setBorder(BorderFactory.createEmptyBorder());
+        area.setSize(HINT_WIDTH, Integer.MAX_VALUE);          // lay out at the column width
+        area.setPreferredSize(new java.awt.Dimension(
+                HINT_WIDTH, Math.max(16, area.getPreferredSize().height)));
+        return area;
     }
 
     private int buttonsRow(int y) {
