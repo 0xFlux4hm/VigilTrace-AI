@@ -116,7 +116,7 @@ plan. It is the reference for `SECURITY_HARDENING_REPORT.md`.
 | 4 | dashboard/terminal | Host-header pinning (kills rebinding), Origin/Sec-Fetch-Site + Content-Type checks on writes, token required for non-loopback access incl. the page itself, decided-approval write guard, reaper started + clean shutdown, CSP/X-Frame-Options. Local flow unchanged. |
 | 5 | LLM data protection | `aobh/core/redact.py` (auth headers, cookies, tokens, passwords, PII — structure-preserving); applied to LLM-bound observation/action copies, session logs, daemon summaries, /tmp response files; originals in the engagement ledger untouched. |
 | 6 | provider orchestration | `ProviderManager`: priority order, per-provider cooldown with exponential backoff, 429/quota/401/network classification, automatic fallback, usage + capability tracking, unified env resolution (ZAI_API_KEY works for both transports, `.env` loaded by the daemon), context-preserving switches. |
-| 7 | orchestration | bridge-aware budget gate in sequences, bounded orphan requeue, duplicate-execution guards, lead-exhaustion honesty (already partly present via DAG bounds). |
+| 7 | orchestration | bridge-aware budget gate in sequences + direct-send counting at the send path (live-found, baseline §6.3), bounded orphan requeue, duplicate-execution guards, lead-exhaustion honesty (already partly present via DAG bounds). |
 | 8 | store + vault | cross-process flock + mtime invalidation + fsync; AES-256-GCM v2 vault records with AAD binding, fail-closed, automatic v1→v2 migration. |
 | 9 | registry/manifest | dynamic counts everywhere (manifest, server check, docs, README); regenerate `meta.groups`; consistency tests. |
 | 10 | RAG | optional feature-hashing vector scorer behind `AOBH_RAG_EMBEDDINGS=hashing` (default stays lexical BM25), licensing note, reportability context. |
@@ -131,7 +131,79 @@ Gaps: no tests for approval authentication (none existed), evidence artifact
 verification, provider failover, store concurrency, vault migration, CSRF/Host
 checks — added by the stages above.
 
-## 6. Non-goals
+## 6. Live-target run (2026-12-07, mission M-20261207-CC00)
+
+First live-target exercise of the full stack: autonomous daemon cycles against
+`http://scanme.nmap.org` — the host nmap.org publishes explicitly for scanning
+(https://nmap.org/scanme/, "Go ahead and ScanMe!"; HTTP/80 only from this
+network, single host, no third-party traffic). Engagement
+`engagement/scanme_live/` (scope document + ScopeRegistry + queued campaign,
+bootstrap: `scripts/run_scanme_live.py`). Sandbox conditions: Burp bridge DOWN
+(operator machine), so sends ran on the lab direct transport
+(`ATAP_ALLOW_DIRECT=1`, every result flagged `transport=direct`), runner
+`AOBH_CYCLE_RUNNER=zai`.
+
+**What actually happened:** 4 agent cycles (~34 turns). The agent initialized
+the mission with the real authorization reference, reconciled scope from the
+LOCAL registry (fail-closed gate, scope file freshness enforced), sent ~10 real
+GETs (`/`, `/robots.txt`, `/index.html`, `/about.html`, `/shared/js/nst.js` —
+following links it parsed from live responses), fingerprinted the WAF
+(verdict: normal), pulled a RAG briefing (similar-report patterns), registered
+5 endpoints in the coverage matrix and advanced tasks T-001→T-005 with honest
+PASS/failed outcomes. It tried to re-init an existing mission and was refused
+(no clobber), tolerated one malformed turn (JSON without an action) without
+dying, and rerouted around every bridge-only tool failure instead of halting.
+No findings ledger entries yet — the hunt phase barely started before the
+sandbox z-ai session quota ran out (retries visible in the cycle-4 log; the
+campaign is requeued for resumption, ideally on the operator machine where the
+FreeLLMAPI gateway and Burp bridge are live).
+
+**Defects found live** (this is the point of the run — paper audit missed all of these):
+
+1. **FIXED (`2bb6326`)** — direct-fallback responses returned `headers` as
+   `[(k, v)]` tuples while every consumer expects the bridge's
+   `[{"name", "value"}]` dicts; the first `waf_fingerprint` on a
+   direct-transport response died (`AttributeError: 'tuple' object has no
+   attribute 'get'`), failing task T-003. One response shape for both
+   transports now; regression test pins `classify_response` on a direct
+   response (`tests/test_lab_fallback.py`).
+2. **FIXED (`c162074`)** — a failed cycle parked the campaign forever: `claim()`
+   only auto-requeues dead leases and `daemon_queue` had no requeue action, so
+   the only recovery was hand-editing `daemon.json`. Added
+   `daemon_queue action=requeue` (fail-closed: only `failed`/`blocked` →
+   `queued`, lease cleared, cycle count retained, `campaign_requeued` logged;
+   the daemon still never auto-retries a failure).
+3. **OPEN → Stage 7** — budget governor is blind to direct sends:
+   `requests_sent` is fed only by bridge `/health` counters or an explicit
+   agent-reported `budget_status(note_requests=…)`; nothing counts
+   direct-transport traffic, so `max_requests` is unenforced whenever the
+   bridge is down (`engagement/scanme_live/mission.json` shows
+   `requests_sent: 0` after ~10 real sends). The planned bridge-aware budget
+   gate must count direct sends at the send path.
+4. **OPEN → Stage 8** — `daemon.json` keeps two copies of every campaign
+   record (`queue[]` entry — authoritative, mutated by `tick()` — and a
+   `campaigns{}` copy that is NEVER updated after add), so any
+   campaigns-reader (dashboard) sees stale state forever (`queued/0` while the
+   queue copy says `failed/4`). Store must keep one source of truth.
+5. **OPEN → Stage 2/3 (audit completeness)** — the mission audit trail
+   (`run_log.jsonl`) recorded 19 rows, ALL bookkeeping (mission/task/coverage);
+   the ~10 target-touching HTTP sends appear nowhere in structured audit —
+   only in the daemon session log. A single authoritative trail must include
+   every target-touching action, labelled by transport (direct/bridge).
+
+**Runner quota reality (operator constraint, not a defect):** z-ai chat
+sessions cap around 25 turns; cycles ended mid-hunt on the turn budget instead
+of a graceful `{"done": true}` (summary of last turns, cycle `ok=false`). The
+requeue action covers this operationally; on the operator machine prefer the
+FreeLLMAPI gateway (`AOBH_CYCLE_RUNNER=auto`) for longer cycles.
+
+**Resumption:** campaign C-001 is queued with a requeue note;
+`ATAP_ALLOW_DIRECT=1 AOBH_CYCLE_RUNNER=auto python -m aobh.daemon --loop
+--engagement engagement/scanme_live` (operator machine), dashboard via
+`make dashboard ENGAGEMENT=engagement/scanme_live DASH_PORT=8391`. Suite after
+the two fixes: **196 pytest tests passing**.
+
+## 7. Non-goals
 
 - No human approval for ordinary recon/testing/analysis/evidence collection.
 - No removal of the terminal, the approval write-back, or the daemon's
