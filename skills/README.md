@@ -9,6 +9,7 @@ close-out when a required skill for an exercised capability was never loaded.
 | Skill | Governs | Mandatory when |
 |---|---|---|
 | [`param_tampering.md`](param_tampering.md) | Layer 12: tamper matrix, baseline law, one-variable probes, `res_diff` observation, signal taxonomy, canary IDOR confirmation, FP list | asset exposes object IDs, role-bearing state, priced actions, or server-trusted params |
+| [`cross_tenant.md`](cross_tenant.md) | cross-tenant authorization: org/workspace switching, token replay across tenants, tenant headers + JWT claims, invitation/reset/API-key/export replay, FP list | asset is multi-tenant — org, workspace, team, or subdomain-per-customer switching exists |
 
 ## Planned
 

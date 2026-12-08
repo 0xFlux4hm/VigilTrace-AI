@@ -1,0 +1,67 @@
+{
+  "class": "access_control",
+  "order": "bypass-first",
+  "note": "Cross-tenant matrix (skills/cross_tenant.md). requires: two canary orgs/workspaces YOU OWN via atap, same privilege level, B seeded with data A can name; {PEER_TENANT} = B's tenant/org/workspace id, {PEER_SUBDOMAIN} = B's subdomain, {ORG_CLAIM} = the JWT tenant claim the app uses (org/tid/tenant). One variable per probe; every probe diffed with res_diff against A-in-A baseline; verdict asserts on B's seeded content, never the status code.",
+  "payloads": [
+    {
+      "id": "tenant::01",
+      "vector": "{PEER_TENANT}",
+      "note": "the switch call replayed — app's own org/workspace-switch request with A's token and B's identifier (probe 1: the two-minute check)"
+    },
+    {
+      "id": "tenant::02",
+      "vector": "/o/{PEER_TENANT}/",
+      "note": "raw context swap — B's path prefix or subdomain-hosted base, no switch call, A's session"
+    },
+    {
+      "id": "tenant::03",
+      "vector": "tenant_id={PEER_TENANT}",
+      "note": "identifier substitution in query/body (org_id, workspace_id, tid variants per endpoint)"
+    },
+    {
+      "id": "tenant::04",
+      "vector": "X-Tenant-Id: {PEER_TENANT}",
+      "note": "tenant-scoped headers: X-Tenant-Id, X-Org-Id, X-Workspace-Id — whichever the app emits"
+    },
+    {
+      "id": "tenant::05",
+      "vector": "{ORG_CLAIM}={PEER_TENANT}",
+      "note": "JWT claim rewrite with signature untouched — tests the one-global-secret pre-condition"
+    },
+    {
+      "id": "tenant::06",
+      "vector": "{PEER_SUBDOMAIN}",
+      "note": "subdomain-per-customer swap: B's subdomain host with A's session cookies/token"
+    },
+    {
+      "id": "tenant::07",
+      "vector": "REVERSE",
+      "note": "direction asymmetry — B's token replayed in A's context; one unenforced direction is a bypass"
+    },
+    {
+      "id": "tenant::08",
+      "vector": "invite:{PEER_TENANT}",
+      "note": "invitations — A's identity accepting B's invite, invite token reuse, role from invite body"
+    },
+    {
+      "id": "tenant::09",
+      "vector": "reset:{PEER_TENANT}",
+      "note": "password reset — reset token issued in A's context applied to B's user; email-only cross-tenant resolution"
+    },
+    {
+      "id": "tenant::10",
+      "vector": "apikey:{PEER_TENANT}",
+      "note": "API keys — A's key used against B's org endpoints; key org-scope trusted from request instead of key record"
+    },
+    {
+      "id": "tenant::11",
+      "vector": "export:{PEER_TENANT}",
+      "note": "exports/reports/webhooks — bulk paths with service credentials that skip the per-request tenant filter"
+    },
+    {
+      "id": "tenant::12",
+      "vector": "admin:{PEER_TENANT}",
+      "note": "admin panel /{tenant} prefix + search/filter tenant parameter — authorization resolved from URL instead of session"
+    }
+  ]
+}

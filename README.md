@@ -44,8 +44,8 @@ agent (.opencode/agents/orchestrator.md) ──stdio MCP── aobh.tools.server
 | `aobh/waf/`, `aobh/recaptcha/` | WAF fingerprint/probe/transform/bypass; CAPTCHA detection + sanctioned strategies only |
 | `extension/` | the Burp extension (build.py = verified path; pom.xml for Maven users) |
 | `.opencode/` + `opencode.json` + `AGENTS.md` | the OpenCode runtime: orchestrator + 3 subagents, 19 operator commands, V2 config, session rules |
-| `packs/` | Layer 9 + Layer 12 payload ladders (`_ladders.json`, `_waf_matrix.json`, `access_control.json`), OSINT dorks, wordlists |
-| `skills/` | doctrine documents tracked by the skill ledger (`param_tampering.md` = Layer 12 law, `rev_method.md` = Layer 15 law) |
+| `packs/` | Layer 9 + Layer 12 payload ladders (`_ladders.json`, `_waf_matrix.json`, `access_control.json`, `cross_tenant.json`), OSINT dorks, wordlists |
+| `skills/` | doctrine documents tracked by the skill ledger (`param_tampering.md` = Layer 12 law, `cross_tenant.md` = cross-tenant law, `rev_method.md` = Layer 15 law) |
 | `DAEMON.md` | the select-target-and-walk-away manual (Layer 13 unattended ops) |
 | `docs/` | 01 system prompt · 02 tool index (generated) · 03 implementation notes · 04 architecture · bridge protocol · **IMPLEMENTATION.md** (runtime, sequences, OOB infra, Layer 12/13/14/15, veteran playbook) |
 | `examples/` | sample mission brief + **full Layer 6–12 mission template** + scope authorization file |

@@ -21,7 +21,7 @@ NEXT_STEP = {
     "0-bootstrap": "mission_init with target + authorization_reference (scope is law)",
     "1-recon": "map surface (proxy history first — get_proxy_history), register endpoints in coverage",
     "2-triage": "triage every registered endpoint (live/auth/params) — debt must reach 0",
-    "3-testing": "work coverage_gaps top-down; tamper loop for identity/authz classes (skills/param_tampering.md)",
+    "3-testing": "work coverage_gaps top-down; tamper loop for identity/authz classes (skills/param_tampering.md); multi-tenant assets run the cross-tenant matrix first — switch call, token replay, tenant headers/claims, invitation/reset/API-key/export (skills/cross_tenant.md)",
     "4-validation": "validate_finding every candidate; kill-test anything below score 90",
     "5-report": "raise_issue validated findings only; mission_control(action='end')",
 }
