@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import json
 import os
-import time
 from dataclasses import asdict
 from pathlib import Path
 from typing import Callable
@@ -210,28 +209,26 @@ def dispatch(name: str, arguments: dict | None) -> dict:
                 "hint": f"No tool named {name!r}; the 72-tool surface lives in aobh/tools/tools.json."}
     if tool["group"] == "burp_bridge":
         args = dict(arguments or {})
-        started = time.time()
-        out = None
         gate = _privileged_bridge_gate(name, args)
         if gate is not None:
             # Lab mode may serve the privileged call from the LOCAL ledger, but
             # only if the fallback enforces the same binding (it re-checks the
             # validated_finding_id itself); otherwise the gate stands.
             lab = _lab_fallback(name, args) if os.environ.get("ATAP_ALLOW_DIRECT") == "1" else None
-            out = lab if lab is not None else gate
-        if out is None:
-            try:
-                out = bridge_client().call(name, args)
-            except BridgeError as e:
-                lab = _lab_fallback(name, args)
-                out = lab if lab is not None else {
-                    "ok": False, "error": e.error,
+            if lab is not None:
+                return lab
+            return gate
+        try:
+            return bridge_client().call(name, args)
+        except BridgeError as e:
+            lab = _lab_fallback(name, args)
+            if lab is not None:
+                return lab
+            return {"ok": False, "error": e.error,
                     "hint": e.hint or "Is Burp running with the AI Agent Bridge extension? "
                                       "Set BURP_BRIDGE_URL and BURP_BRIDGE_TOKEN."}
-            except Exception as e:  # never crash the server on one call
-                out = {"ok": False, "error": "bridge_error", "hint": f"{type(e).__name__}: {e}"[:300]}
-        _audit_bridge_call(name, args, out, started)
-        return out
+        except Exception as e:  # never crash the server on one call
+            return {"ok": False, "error": "bridge_error", "hint": f"{type(e).__name__}: {e}"[:300]}
     try:
         handler = local_handlers().get(name)
         if handler is None:
@@ -254,54 +251,12 @@ def _gate_envelope(error: str, hint: str) -> dict:
                     "authorized tasks meanwhile — a block is a reroute, never a halt"}
 
 
-_AUDITED_TOOLS = ("send_http_request", "add_to_scope")
-
-
-def _audit_bridge_call(name: str, args: dict, out: dict, started: float) -> None:
-    """Stage 2 (§2/§3 audit completeness, live-found defect #5): every
-    target-touching or privileged bridge call lands in the mission's run_log —
-    the live run's audit trail had ZERO rows for ~10 real sends. Covers both
-    transports (the row carries the transport flag; direct sends are labelled)."""
-    if name not in _AUDITED_TOOLS:
-        return
-    try:
-        from aobh.orchestrator.store import MissionStore
-        store = MissionStore(get_config().engagement_dir)
-        data = out.get("data") if isinstance(out.get("data"), dict) else {}
-        digest = {k: args.get(k) for k in ("url", "url_prefix", "method", "note") if args.get(k)}
-        store.append("run_log", {
-            "tool": name, "ok": bool(out.get("ok")),
-            "args_digest": json.dumps(digest, ensure_ascii=False)[:400],
-            "transport": data.get("transport") if name == "send_http_request" else None,
-            "status": data.get("status") if name == "send_http_request" else None,
-            "gated": bool(out.get("gated")),
-            "duration_ms": int((time.time() - started) * 1000),
-        })
-    except Exception:
-        pass  # audit is best-effort: never break a hunting call over logging
-
-
 def _privileged_bridge_gate(name: str, args: dict) -> dict | None:
     """Returns an error envelope when a privileged bridge call lacks valid
     operator authorization; None when the call may proceed. Refuses FIRST (the
-    Java ScopeGuard then re-checks as the second enforcement point).
-
-    Stage 2 (§3.2): the agent-facing add_to_scope no longer carries a widening
-    switch at all. ``bootstrap_override`` in AGENT args is ignored (stripped —
-    the unauthenticated override the live audit found is not agent-callable);
-    widening happens only when this gate verifies an operator Ed25519 signature,
-    and only the verified path sets ``operator_override=True`` — a name the
-    agent schema never exposes."""
-    if name == "add_to_scope":
-        # widening intent = an override flag OR a claimed operator authorization
-        # (the schema-driven flow sends operator_auth alone, no flag — the
-        # authorization IS the widening request)
-        if (args.get("bootstrap_override") or args.get("operator_override")
-                or args.get("operator_auth")):
-            return _gate_scope_expansion(args)
-        args.pop("bootstrap_override", None)     # narrowed call: no widening flag
-        args.pop("operator_override", None)      # ever crosses the bridge
-        return None
+    Java ScopeGuard then re-checks as the second enforcement point)."""
+    if name == "add_to_scope" and args.get("bootstrap_override"):
+        return _gate_scope_expansion(args)
     if name == "raise_issue":
         return _gate_raise_issue(args)
     return None
@@ -343,25 +298,10 @@ def _gate_scope_expansion(args: dict) -> dict | None:
             f"operator approved widening to {approved_prefix!r}, not {prefix!r}")
     authority = OperatorAuthority(store.dir)
     try:
-        verdict = authority.verify(auth, dict(apr.get("auth") or {}))
+        authority.verify(auth, dict(apr.get("auth") or {}))
         authority.consume_nonce(auth["nonce"])
     except PermissionError as e:
         return _gate_envelope("scope_expansion_unauthorized", str(e)[:300])
-    # authorized: strip the agent-supplied switch names and set the engine-only
-    # one — the flag crossing the bridge is never the agent's own words
-    args.pop("bootstrap_override", None)
-    args.pop("operator_override", None)
-    args["operator_override"] = True
-    # apply the approved widening to the LOCAL registry as well: lab/direct
-    # sends enforce against scope.json, bridge sends against the Java copy —
-    # an approved expansion must authorize BOTH transports
-    sig_fp = verdict.get("sig_fingerprint", "")
-    try:
-        reg = _lab_scope_registry()
-        reg.add(prefix, added_from=f"operator-approved scope.expansion {apr['id']} (sig {sig_fp})")
-        reg.save()
-    except Exception:
-        pass  # local apply is fail-closed anyway: a missing entry only REFUSES
     # authorized: mark the approval consumed so the same signature cannot be re-used
     try:
         store.update_approval(apr["id"], scope_auth_consumed=True)

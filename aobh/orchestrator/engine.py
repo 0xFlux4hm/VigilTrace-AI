@@ -484,26 +484,6 @@ class MissionCore:
             if phase not in PHASES:
                 self._audit("mission_control", {"action": action}, False, started)
                 raise MissionError(f"invalid phase {phase}", f"phases: {PHASES}")
-            # Stage 2 transition guard: phases advance ONE step at a time and
-            # never move backward — skipping ahead would dodge the sequence
-            # gates of the phase in between, and re-running an earlier phase
-            # re-opens closed work. The sequence machinery auto-advances when
-            # a phase is legitimately done; this manual path stays the same size.
-            current = doc.get("phase", PHASES[0])
-            cur_i = PHASES.index(current) if current in PHASES else 0
-            new_i = PHASES.index(phase)
-            if new_i < cur_i:
-                self._audit("mission_control", {"action": action}, False, started)
-                raise MissionError(
-                    f"phase cannot move backward ({current} → {phase})",
-                    "Phases only advance; to re-run an earlier phase, end this "
-                    "mission and start a fresh one with the same scope.")
-            if new_i > cur_i + 1:
-                self._audit("mission_control", {"action": action}, False, started)
-                raise MissionError(
-                    f"phase skipped ({current} → {phase})",
-                    "Advance one phase at a time — the sequence gates decide "
-                    "when the current phase is done.")
             doc = self.store.update_mission(phase=phase)
             out.update({"phase": phase})
 

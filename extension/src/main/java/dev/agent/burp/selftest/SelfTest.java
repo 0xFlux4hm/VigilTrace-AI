@@ -489,7 +489,7 @@ public final class SelfTest {
         } catch (ToolException e) {
             widened = "prefix_not_authorized".equals(e.getMessage());
         }
-        check("scope: narrowing is allowed, widening needs an operator-authorized call", narrowed && widened, narrowed + "/" + widened);
+        check("scope: narrowing is allowed, widening needs bootstrap_override", narrowed && widened, narrowed + "/" + widened);
         int before = guard.registry().size();
         guard.remove("https://shop.example/app/admin", false);
         String refusal = null;
