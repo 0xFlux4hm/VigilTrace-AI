@@ -1,10 +1,11 @@
 # VigilTrace-AI — mission rules (OpenCode)
 
 Every session under this repo runs an autonomous bug bounty mission through the `aobh`
-MCP server (72 tools, 12 groups) with the Burp "AI Agent Bridge" extension carrying every
-target-facing request. These rules bind all agents. The prompt carries the doctrine; the
-engines carry the law — sequences, coverage caps, closure gates, ledgers, budgets and
-the tamper matrix are engine-side state machines, not model judgment calls.
+MCP server (74 tools, 13 groups). The Burp "AI Agent Bridge" extension is the PREFERRED
+target-facing transport (proxy-recorded, annotated evidence) but it is OPTIONAL — never
+a choke point (see hard gate 2). These rules bind all agents. The prompt carries the
+doctrine; the engines carry the law — sequences, coverage caps, closure gates, ledgers,
+budgets and the tamper matrix are engine-side state machines, not model judgment calls.
 
 ## Law — priority ladder (fixed, never reordered)
 
@@ -21,9 +22,17 @@ the tamper matrix are engine-side state machines, not model judgment calls.
 1. **Scope first.** `get_scope` / `add_to_scope(url_prefix, added_from="scope.md line N")`
    against the authorization file before anything else. Unscoped → the bridge refuses;
    never work around a refusal.
-2. **All target HTTP through the bridge** (`send_http_request` / `modify_and_resend_request`
-   / `run_simple_fuzz`). No raw curl/httpie against in-scope targets — the audit trail IS
-   the evidence chain.
+2. **Bridge preferred, never required.** When the bridge is UP, all target HTTP goes
+   through it (`send_http_request` / `modify_and_resend_request` / `run_simple_fuzz`) —
+   the audit trail IS the evidence chain. When the bridge is DOWN, or the task genuinely
+   requires an agent-owned capability (browser-rendered SPA, interactive flow, a tool the
+   bridge does not expose), agent-owned tools ARE sanctioned: call
+   `agent_transport_check(url)` BEFORE the send and `agent_transport_log(...)` AFTER it
+   (it bumps `requests_sent` — one honest ledger across transports). Scope law is
+   identical on every path: an out-of-scope URL is refused by `agent_transport_check`
+   exactly as the bridge refuses it; a refusal is a reroute, never something to work
+   around. Never bypass scope by switching transport — that is the one thing "bridge
+   optional" does not mean.
 3. **Rate + budgets.** The limiter wins over wordlists and deadlines
    (`budget_status` governs). 429/WAF → `waf_fingerprint` → `waf_adapt` → reroute.
 4. **Tamper discipline (Layer 12).** No tamper without a baseline

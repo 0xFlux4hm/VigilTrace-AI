@@ -95,9 +95,10 @@
     "get_collaborator_payload",
     "poll_collaborator",
     "raise_issue"
-   ]
+   ],
+   "optional_policy": "Bridge OPTIONAL (operator directive): prefer it when up for proxy-recorded evidence; when down, agent-owned tools are sanctioned AFTER agent_transport_check and MUST be logged via agent_transport_log. Scope/budget/pause law unchanged on every transport."
   },
-  "surface": 72,
+  "surface": 74,
   "groups": {
    "atap": {
     "count": 8,
@@ -230,6 +231,13 @@
      "waf_adapt",
      "waf_test_bypass"
     ]
+   },
+   "transport": {
+    "count": 2,
+    "tools": [
+     "agent_transport_check",
+     "agent_transport_log"
+    ]
    }
   },
   "folding": {
@@ -239,7 +247,7 @@
    "get_scanner_issues": "dropped from the bridge surface; scanner issues stay visible in Burp's UI",
    "send_to_organizer": "dropped from the bridge surface; Organizer stays a manual Burp step"
   },
-  "groups_count": 12
+  "groups_count": 13
  },
  "tools": [
   {
@@ -3490,6 +3498,93 @@
        "reset"
       ]
      }
+    }
+   }
+  },
+  {
+   "name": "agent_transport_check",
+   "description": "Authorizes ONE agent-owned send BEFORE it happens (the bridge is optional, never a choke point): when Burp is down — or the task requires an agent-owned capability (browser-rendered SPA, interactive flow) — call this against the exact URL your own tool is about to request. Enforces the SAME law as every transport: fail-closed local scope registry, active mission, unexhausted budget. Returns bridge_up so you can prefer the bridge (proxy-recorded evidence) when it is available. Refusals are decisions: reroute to authorized work, never bypass.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "url": {
+      "type": "string",
+      "description": "The exact URL the agent-owned tool will request."
+     },
+     "method": {
+      "type": "string",
+      "default": "GET"
+     },
+     "note": {
+      "type": "string",
+      "description": "Skill convention: 'H#n <intent>'."
+     }
+    },
+    "required": [
+     "url"
+    ]
+   },
+   "returns": "allowed, url, method, transport=agent_tool, scope_source, bridge_up, counters, budgets, guidance.",
+   "group": "transport",
+   "example": {
+    "name": "agent_transport_check",
+    "arguments": {
+     "url": "http://scanme.nmap.org/",
+     "method": "GET",
+     "note": "H-001 method surface via agent browser (bridge down)"
+    }
+   }
+  },
+  {
+   "name": "agent_transport_log",
+   "description": "Records an agent-owned send AFTER it happens and bumps requests_sent, so agent transports and bridge sends share one honest budget ledger. Refuses to record out-of-scope sends (that would be scope drift, not evidence). Every send made with your own tools (browser, HTTP client) MUST be logged here — unlogged sends break the closure gate's depth arithmetic.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "url": {
+      "type": "string"
+     },
+     "method": {
+      "type": "string",
+      "default": "GET"
+     },
+     "transport_name": {
+      "type": "string",
+      "description": "e.g. agent-browser, curl, urllib, zai-web-reader."
+     },
+     "status_code": {
+      "type": "integer",
+      "description": "HTTP status your tool observed, if any."
+     },
+     "request_count": {
+      "type": "integer",
+      "default": 1,
+      "minimum": 0
+     },
+     "note": {
+      "type": "string"
+     },
+     "evidence": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "url"
+    ]
+   },
+   "returns": "recorded, record (transport_log entry), counters.",
+   "group": "transport",
+   "example": {
+    "name": "agent_transport_log",
+    "arguments": {
+     "url": "http://scanme.nmap.org/",
+     "method": "GET",
+     "transport_name": "agent-browser",
+     "status_code": 200,
+     "note": "H-002 banner capture via agent browser"
     }
    }
   }

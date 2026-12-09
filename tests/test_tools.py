@@ -17,18 +17,20 @@ from aobh.tools.server import build_mcp
 MANIFEST = json.loads(registry.MANIFEST_PATH.read_text(encoding="utf-8"))
 
 
-def test_manifest_is_72_tools_in_twelve_groups():
-    assert MANIFEST["meta"]["surface"] == 72
-    assert len(MANIFEST["tools"]) == 72
+def test_manifest_is_74_tools_in_thirteen_groups():
+    """meta.surface is the single source of truth (manifest() enforces the
+    invariant); grown to 74/13 by the transport group (agent_transport_*)."""
+    assert MANIFEST["meta"]["surface"] == 74
+    assert len(MANIFEST["tools"]) == 74
     names = [t["name"] for t in MANIFEST["tools"]]
-    assert len(set(names)) == 72
+    assert len(set(names)) == 74
     groups = {}
     for t in MANIFEST["tools"]:
         groups.setdefault(t["group"], []).append(t["name"])
     assert {k: len(v) for k, v in groups.items()} == {
         "burp_bridge": 15, "mission_control": 16, "rag": 4,
         "atap": 8, "waf": 4, "captcha": 3, "tamper": 4, "oob": 2,
-        "daemon": 4, "novelty": 5, "veteran": 2, "rev": 5}
+        "daemon": 4, "novelty": 5, "veteran": 2, "rev": 5, "transport": 2}
 
 
 def test_registry_covers_every_local_tool_exactly():
@@ -82,10 +84,10 @@ def test_dispatch_bridge_tool_down_gives_clean_envelope(monkeypatch):
     assert out["ok"] is False and out.get("error") and out.get("hint"), out
 
 
-def test_fastmcp_lists_all_72_tools_with_manifest_schemas():
+def test_fastmcp_lists_all_74_tools_with_manifest_schemas():
     mcp = build_mcp()
     tools = asyncio.run(mcp.list_tools())
-    assert len(tools) == 72
+    assert len(tools) == MANIFEST["meta"]["surface"] == 74
     manifest_tools = {t["name"]: t for t in MANIFEST["tools"]}
     for tool in tools:
         assert tool.name in manifest_tools
@@ -95,10 +97,10 @@ def test_fastmcp_lists_all_72_tools_with_manifest_schemas():
         assert schema is not None
 
 
-def test_cli_list_tools_72_lines(capsys):
+def test_cli_list_tools_74_lines(capsys):
     from aobh.tools.cli import main as cli_main
 
     assert cli_main(["list-tools"]) == 0
     lines = capsys.readouterr().out.strip().splitlines()
-    assert len(lines) == 72
+    assert len(lines) == MANIFEST["meta"]["surface"] == 74
     assert all("\t" in line for line in lines)

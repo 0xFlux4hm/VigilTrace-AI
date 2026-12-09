@@ -172,6 +172,7 @@ def local_handlers() -> dict[str, Callable[[dict], dict]]:
         from aobh.novelty import tools as novelty_tools
         from aobh.veteran import tools as veteran_tools
         from aobh.rev import tools as rev_tools
+        from aobh.transport.agent_transport import register as register_agent_transport
 
         cfg = get_config()
         handlers: dict[str, Callable[[dict], dict]] = {}
@@ -186,6 +187,7 @@ def local_handlers() -> dict[str, Callable[[dict], dict]]:
         handlers.update(novelty_tools.register(str(cfg.engagement_dir)))
         handlers.update(veteran_tools.register(str(cfg.engagement_dir)))
         handlers.update(rev_tools.register(str(cfg.engagement_dir)))
+        handlers.update(register_agent_transport(str(cfg.engagement_dir)))
         _local = handlers
     return _local
 
