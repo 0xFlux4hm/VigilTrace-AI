@@ -52,6 +52,7 @@ from urllib.parse import urlsplit
 
 from aobh.core.config import get_config
 
+from aobh.orchestrator.agents import AgentPipeline, evaluate_acceptance
 from aobh.orchestrator.approvals import ApprovalGate
 from aobh.orchestrator.budget import ALLOWED_WHEN_EXHAUSTED, BudgetGovernor, _iso_age_minutes
 from aobh.orchestrator.coverage import (CLASS_NAMES, CLASS_WEIGHTS, COVERAGE_CLASSES,
@@ -92,6 +93,9 @@ class MissionCore:
         self.budget = BudgetGovernor(self.store)
         self.approvals = ApprovalGate(self.store)
         self.memory = TargetMemory(self.store)
+        # Layer 16: the named-agent pipeline over the queue (handoffs, acceptance
+        # evaluation, adaptive returns, restart recovery)
+        self.pipeline = AgentPipeline(self)
         # cryptographic operator authority (Stage 2): verify Ed25519-signed
         # operator authorizations for privileged actions; the agent cannot mint them
         self.operator = OperatorAuthority(self.store.dir)
@@ -346,6 +350,9 @@ class MissionCore:
                              "ready_top": [{**{k: t[k] for k in ("id", "type", "title", "priority", "tier")},
                                             "playbook": TASK_PLAYBOOKS.get(t["type"], [])}
                                            for t in ready[:5]],
+                             "parked": {"reviewing": sum(1 for t in tasks if t["status"] == "reviewing"),
+                                        "waiting_external": sum(1 for t in tasks if t["status"] == "waiting_external"),
+                                        "blocked": sum(1 for t in tasks if t["status"] == "blocked")},
                              "orphans": [t["id"] for t in tasks if t["status"] == "running"
                                          and _iso_age_minutes(t["updated_at"]) > 30]}
         if "coverage" in want:
@@ -603,18 +610,28 @@ class MissionCore:
     # 4-7. task queue
     # =================================================================
 
-    def task_enqueue(self, tasks: list[dict], auto_prereqs: bool = True) -> dict:
+    def task_enqueue(self, tasks: list[dict], auto_prereqs: bool = True,
+                     allow_duplicate: bool = False) -> dict:
         started = time.time()
         self._active()
         if not isinstance(tasks, list) or not tasks:
             self._audit("task_enqueue", {}, False, started)
             raise MissionError("tasks must be a non-empty list",
-                               "Each item: {type, title, priority?, deps?, tier?, params?, hypothesis?}.")
-        created, injected = [], []
+                               "Each item: {type, title, priority?, deps?, tier?, params?, hypothesis?, acceptance_criteria?}.")
+        # Part 2 duplicate-task detection: an open task with the same type+title
+        # is skipped instead of silently duplicated (override per task with
+        # allow_duplicate=true when a genuine second instance is wanted).
+        open_set = {(t["type"], t["title"]) for t in self._recompute()
+                    if t["status"] not in ("done", "failed", "cancelled")}
+        created, injected, skipped = [], [], []
         for spec in tasks:
             if not spec.get("title"):
                 self._audit("task_enqueue", {}, False, started)
                 raise MissionError("every task needs a title", "")
+            key = (spec.get("type", "generic"), spec["title"])
+            if not allow_duplicate and key in open_set:
+                skipped.append({"type": key[0], "title": key[1]})
+                continue
             t = self.store.add_task({
                 "type": spec.get("type", "generic"), "title": spec["title"],
                 "priority": max(0, min(4, int(spec.get("priority", 2)))),
@@ -622,8 +639,11 @@ class MissionCore:
                 "params": spec.get("params", {}), "hypothesis": spec.get("hypothesis", ""),
                 "source": spec.get("source", "agent"),
                 "max_attempts": max(1, min(5, int(spec.get("max_attempts", 3)))),
+                "acceptance_criteria": spec.get("acceptance_criteria", []),
+                "external_ref": spec.get("external_ref", ""),
             })
             created.append(t)
+            open_set.add(key)
             if auto_prereqs:
                 for p in self._prereq_tasks(t):
                     if any(c["type"] == p["type"] and c["title"] == p["title"] for c in created + injected):
@@ -637,6 +657,7 @@ class MissionCore:
             "tasks": [{k: t[k] for k in ("id", "type", "title", "priority", "status", "deps", "tier")}
                       for t in created],
             "injected_prereqs": [{k: p[k] for k in ("id", "type", "title", "status")} for p in injected],
+            "duplicates_skipped": skipped,
             "queue_counts": self._queue_counts(self.store.tasks())}}
 
     def task_next(self, limit: int = 1, claim: bool = True) -> dict:
@@ -733,7 +754,8 @@ class MissionCore:
                           for t in rows[:max(1, min(limit, 200))]]}}
 
     def task_update(self, task_id: str, status: str | None = None, result: dict | None = None,
-                    error: str = "", evidence_refs: list[str] | None = None, note: str = "") -> dict:
+                    error: str = "", evidence_refs: list[str] | None = None, note: str = "",
+                    retry_after_minutes: int = 0) -> dict:
         started = time.time()
         self._active()
         if status is not None and status not in TASK_STATUSES:
@@ -753,16 +775,92 @@ class MissionCore:
             fields["evidence_refs"] = sorted(set(t.get("evidence_refs", [])) | set(evidence_refs))
         if note:
             fields["note"] = note[:500]
+        # Part 2: completion is EVALUATED, not declared — a "done" on a task with
+        # unmet acceptance criteria parks at "reviewing" with the missing list,
+        # and the completion evaluation lands in result.completion_evaluation.
+        evaluation = None
+        if status == "done":
+            tent_result = dict(t.get("result", {}))
+            if result is not None:
+                tent_result.update(result)
+            tentative = {**t, **{k: v for k, v in fields.items() if k != "result"},
+                         "result": tent_result}
+            evaluation = evaluate_acceptance(tentative, self.store)
+            if not evaluation["met"]:
+                fields["status"] = "reviewing"
+                fields["result"] = {**tent_result, "completion_evaluation": evaluation}
+        # Part 2: scheduled retry — "failed" with attempts left normally
+        # auto-requeues immediately (historical behavior); an explicit
+        # retry_after_minutes parks it at "retrying" until the backoff passes.
+        if status == "failed" and retry_after_minutes > 0 and t["attempts"] < t["max_attempts"]:
+            fields["status"] = "retrying"
+            import datetime as _dt
+            fields["retry_after"] = (_dt.datetime.now(_dt.timezone.utc)
+                                     + _dt.timedelta(minutes=min(60, max(1, retry_after_minutes)))
+                                     ).strftime("%Y-%m-%dT%H:%M:%SZ")
         t = self.store.update_task(task_id, **fields)
-        if status == "failed" and t["attempts"] < t["max_attempts"]:
+        if status == "failed" and fields.get("status") == "failed" and t["attempts"] < t["max_attempts"]:
             self.store.append("notifications", {
                 "level": "warn", "requires_ack": False,
                 "subject": f"Task {task_id} failed (attempt {t['attempts']}/{t['max_attempts']})",
                 "body": f"{t['title']} — {t.get('error', '')[:200]} — auto-requeued."})
         self._recompute()
-        self._audit("task_update", {"task_id": task_id, "status": status}, True, started)
-        return {"ok": True, "data": {"task": {k: t[k] for k in ("id", "status", "attempts",
-                                                                "result", "error", "evidence_refs")},
+        self._audit("task_update", {"task_id": task_id, "status": fields.get("status", status)}, True, started)
+        data = {"task": {k: t[k] for k in ("id", "status", "attempts",
+                                           "result", "error", "evidence_refs")},
+                "queue_counts": self._queue_counts(self.store.tasks())}
+        if t.get("result", {}).get("completion_evaluation"):
+            data["completion_evaluation"] = t["result"]["completion_evaluation"]
+        return {"ok": True, "data": data}
+
+    def task_wait(self, task_id: str, wait_reason: str, external_ref: str = "",
+                  resume_after_min: int = 0) -> dict:
+        """Park a task on an external event (Part 2/3): identity verification mail
+        pending, human-assisted CAPTCHA completion, operator input. The task is
+        NOT lost — event_emit with the matching type (or task_resume) releases
+        it, and resume_after_min gives it an expiry-backed requeue."""
+        started = time.time()
+        self._active()
+        t = self.store.get_task(task_id)
+        if t["status"] in ("done", "failed", "cancelled"):
+            self._audit("task_wait", {"task_id": task_id}, False, started)
+            raise MissionError(f"task {task_id} is terminal ({t['status']})",
+                               "waiting_external parks OPEN work only.")
+        import datetime as _dt
+        retry_after = ""
+        if resume_after_min > 0:
+            retry_after = (_dt.datetime.now(_dt.timezone.utc)
+                           + _dt.timedelta(minutes=min(1440, max(1, resume_after_min)))
+                           ).strftime("%Y-%m-%dT%H:%M:%SZ")
+        t = self.store.update_task(task_id, status="waiting_external",
+                                   wait_reason=wait_reason[:300],
+                                   external_ref=external_ref[:100], retry_after=retry_after)
+        self.store.append("events", {"type": "task_wait", "source": "agent",
+                                     "payload": {"task_id": task_id, "wait_reason": wait_reason[:200],
+                                                 "external_ref": external_ref[:100]}})
+        self._recompute()
+        self._audit("task_wait", {"task_id": task_id}, True, started)
+        return {"ok": True, "data": {"task": {k: t[k] for k in ("id", "status", "wait_reason",
+                                                                "external_ref", "retry_after")},
+                "note": "parked — independent tasks continue; event_emit(type=external_ref) or "
+                        "task_resume releases it."}}
+
+    def task_resume(self, task_id: str, note: str = "") -> dict:
+        """Release a parked task (waiting_external / reviewing / blocked) back
+        into the queue — e.g. the external event happened, the acceptance
+        evidence arrived, or the blocker was resolved."""
+        started = time.time()
+        self._active()
+        t = self.store.get_task(task_id)
+        if t["status"] not in ("waiting_external", "reviewing", "blocked"):
+            self._audit("task_resume", {"task_id": task_id}, False, started)
+            raise MissionError(f"task {task_id} is {t['status']} — nothing to resume",
+                               "task_resume serves parked tasks only.")
+        t = self.store.update_task(task_id, status="queued", error=None,
+                                   wait_reason="", note=(note or t.get("note", ""))[:500])
+        self._recompute()
+        self._audit("task_resume", {"task_id": task_id}, True, started)
+        return {"ok": True, "data": {"task": {k: t[k] for k in ("id", "status")},
                 "queue_counts": self._queue_counts(self.store.tasks())}}
 
     # =================================================================
@@ -883,11 +981,22 @@ class MissionCore:
                 self._audit("event_emit", {"type": type}, False, started)
                 raise MissionError("spawn_task needs a title", "")
             _spawn(**{**spawn_task, "tier": int(spawn_task.get("tier", 0))})
-        self._recompute()
+        # Part 3: an external event a task was parked on releases it — the
+        # waiting_external task with external_ref == this event type resumes.
+        resumed: list[str] = []
+        for t in self._recompute():
+            if t["status"] == "waiting_external" and t.get("external_ref") \
+                    and t["external_ref"] == type:
+                self.store.update_task(t["id"], status="queued",
+                                       error=f"resumed by event {type}")
+                resumed.append(t["id"])
+        if resumed:
+            self._recompute()
         rec = self.store.append("events", {"type": type, "payload": p, "source": source,
                                            "tasks_spawned": spawned, "effects": effects})
         self._audit("event_emit", {"type": type}, True, started)
         return {"ok": True, "data": {"event": rec, "tasks_spawned": spawned, "effects": effects,
+                "tasks_resumed": resumed,
                 "mission_status_now": self.store.mission()["status"]}}
 
     # =================================================================

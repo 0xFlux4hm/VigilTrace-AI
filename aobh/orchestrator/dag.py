@@ -21,11 +21,22 @@ vault material.
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
+
+def _now_iso() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + "Z"
+
 # statuses the queue itself sets or propagates (task_update validates against this list)
+# Lifecycle (Layer 16): queued -> (auto) ready -> running -> done/failed, plus
+# the completion-evaluation and parking states: a "done" with unmet acceptance
+# criteria parks at "reviewing"; "retrying" is a scheduled retry (recompute
+# releases it when retry_after passes — zero-delay retries release immediately,
+# matching the historical auto-requeue behavior); "waiting_external" parks a
+# task until its external_ref event fires or an explicit task_resume.
 TASK_STATUSES = ["queued", "ready", "blocked", "running", "done", "failed", "cancelled",
-                 "pending_approval"]
+                 "pending_approval", "reviewing", "retrying", "waiting_external"]
 PRIORITIES = {0: "critical", 1: "high", 2: "normal", 3: "low", 4: "backlog"}
 
 # suggested tool sequence per task type (hints, not enforcement — skill §5/§10-§12 own the rules)
@@ -47,6 +58,14 @@ TASK_PLAYBOOKS = {
     "atap_cleanup":      ["atap_cleanup dry_run=true then real (A-3)", "paste disclosure_block into report.md"],
     "backoff_wait":      ["hold target traffic for params.minutes", "one benign re-probe", "emit event=target_up if recovered"],
     "report_section":    ["write the artifact section", "rag_query_reports for title calibration (C-1)"],
+    # Layer 16 (agent pipeline) + identity task types
+    "hypothesis_board":  ["hypothesis_propose per observation (keep MULTIPLE open)", "hypothesis_next to rank what to test", "record contradicting evidence, not just support"],
+    "veteran_rank":      ["veteran_prioritize over the open hypotheses", "note impact/likelihood/novelty/cost rationale", "hand the top pick to planning"],
+    "test_plan":         ["write the plan: steps, single-variable probes, expected result, validation requirement", "declare the res_diff comparison plan", "pipeline_advance to execution"],
+    "tamper_run":        ["param_tamper_run ladder (Layer 12 law)", "res_diff after every probe", "coverage_update + evidence refs"],
+    "fuzz_run":          ["run_simple_fuzz with the budget envelope", "classify anomalies", "evidence refs for every anomaly"],
+    "identity_provision": ["identity_policy check (pre-approved platforms only)", "identity_account_request (registry first — reuse EXISTING)", "identity_handoff to the requesting agent"],
+    "mission_review":    ["pipeline_status for parked/unfinished work", "closure_check conditions", "return gaps to the owning agent (pipeline_advance verdict=rejected return_to=...)"],
 }
 
 
@@ -103,12 +122,19 @@ class TaskQueue:
                 if dep["status"] == "cancelled" or (dep["status"] == "failed" and dep["attempts"] >= dep["max_attempts"]):
                     dead_dep = f"dependency {d} {dep['status']}"
                     break
-            if dead_dep and t["status"] in ("queued", "ready"):
+            if dead_dep and t["status"] in ("queued", "ready", "retrying", "waiting_external"):
                 t["status"], t["error"], changed = "blocked", dead_dep, True
                 continue
             if t["status"] == "failed" and t["attempts"] < t["max_attempts"]:
                 t["status"], changed = "queued", True   # auto-retry
                 continue
+            if t["status"] == "retrying":
+                after = str(t.get("retry_after", "") or "")
+                if not after or after <= _now_iso():
+                    t["status"], changed = "queued", True   # scheduled retry is due
+                continue
+            if t["status"] in ("reviewing", "waiting_external"):
+                continue  # parked: completion-evaluation hold / external event hold
             if t["status"] == "queued":
                 if not t["deps"]:
                     t["status"], changed = "ready", True
@@ -139,4 +165,14 @@ class TaskQueue:
         if params.get("authenticated") and _active_accounts_count(self.store.dir) == 0:
             prereqs.append({"type": "atap_provision", "title": "Provision/verify test accounts before authenticated work (A-0/A-1)",
                             "priority": 1, "tier": 0, "params": {}, "source": "prereq-injector"})
+        if params.get("platform"):
+            # Layer 16 identity law: platform-scoped work needs the Account &
+            # Identity Agent to hand an account reference first (registry reuse
+            # before registration; pre-approved platforms only)
+            prereqs.append({"type": "identity_provision",
+                            "title": f"Provision {params['platform']} account identity before {task['type']} (identity law)",
+                            "priority": 1, "tier": 0,
+                            "params": {"platform": params["platform"],
+                                       "purpose": str(task.get("hypothesis", ""))[:200]},
+                            "source": "prereq-injector"})
         return prereqs

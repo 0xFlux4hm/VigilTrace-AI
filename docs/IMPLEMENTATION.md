@@ -234,3 +234,60 @@ Doctrine: `skills/rev_method.md`; operator entry: `/rev`.
   autonomous cycle end-to-end.
 - Unattended runs: `make daemon` (or `daemon_start`), kill switch + preflight law
   in `DAEMON.md`.
+
+## Layer 16 — the 10-agent mission pipeline (aobh/orchestrator/agents.py)
+
+The named-agent layer over the MissionCore queue. Sequence: Mission Controller →
+Reconnaissance → Analysis → Hypothesis Generation → Vulnerability Prioritization →
+Test Planning → Execution → Validation → Reporting → Mission Review, plus the
+auxiliary Account & Identity Agent that serves on-demand handoffs from any stage.
+
+* **Structured handoffs** — every stage change appends to `handoffs.jsonl`
+  (from/to agents, task, direction, reason, evidence refs). The transcript is the
+  agent-to-agent contract; a restarted process resumes from it.
+* **Acceptance criteria** — tasks may declare machine-checkable criteria
+  (`evidence_min`, `result_field`, `outcome`, `coverage_state`, `finding_status`,
+  `artifact`, `handoff_recorded`). `pipeline_advance`/`task_update(done)` evaluate
+  them; unmet criteria park the task at `reviewing` with the missing list.
+  Completion is evaluated, never declared.
+* **Adaptive returns** — `verdict=rejected` routes work back (validation →
+  hypothesis/analysis/execution; review → any stage). Bounded by
+  `MAX_RETURNS_PER_TASK=4`: a ping-pong investigation becomes a BLOCKED task with
+  a notification (stagnation guard) — never an infinite loop, never a silent drop.
+* **Parked work** — `task_wait` parks a task `waiting_external` (external_ref);
+  `event_emit` with the matching type resumes it; `retrying` releases when
+  `retry_after` passes. Blocked/waiting tasks never stop independent work.
+* **Restart recovery** — `pipeline_recover()` is idempotent: stale running tasks
+  requeue within attempt bounds, expired waits resolve, reviewing tasks surface.
+* **Tools** — `pipeline_next`, `pipeline_advance`, `pipeline_status`,
+  `pipeline_recover` (manifest group `agents`).
+
+## Layer 17 — Account & Identity Agent (aobh/identity/)
+
+Backend account management for authorized research workflows. Components:
+`policy.py` (PlatformPolicyRegistry — operator pre-approvals, default-deny),
+`gmail_client.py` (official OAuth 2.0 + gmail/v1 REST over stdlib urllib, gmail.modify
+scope, injectable transport), `mailbox_manager.py` (N independent identities; tokens
+AES-256-GCM at rest in `identity_store.json`, redacted tool output),
+`account_registry.py` (lifecycle UNREGISTERED → REGISTRATION_PENDING → REGISTERED →
+VERIFICATION_PENDING → VERIFIED → ACTIVE plus EXISTING/BLOCKED/EXPIRED/FAILED/
+REAUTH_REQUIRED; identity-to-mission mapping; audit trail),
+`verification.py` (message association by registrable domain + alias + keywords;
+link/code extraction), `sessions.py` (liveness probe, one recovery attempt,
+EXPIRED/REAUTH_REQUIRED states), `registration.py` (the autonomous workflow with
+duplicate prevention and the no-circumvention law).
+
+Hard boundaries (enforced in code): registration only on PRE-APPROVED platforms;
+existing accounts are REUSED (no duplicates); platform caps respected (no limit
+evasion); CAPTCHA/anti-bot/phone gates park the account BLOCKED for human
+assistance — no circumvention ever; secrets never leave the vault in tool output.
+
+Tools (manifest group `identity`): `identity_policy`, `identity_mailbox_connect`,
+`identity_mailbox_list`, `identity_mail_read`, `identity_account_request`,
+`identity_account_status`, `identity_handoff`. Live Gmail requires Google Cloud
+OAuth credentials (client id/secret + a gmail.modify grant); all suite coverage
+uses mocked transports and never claims a live integration ran.
+
+Tests: `tests/test_agent_pipeline.py` (21), `tests/test_identity.py` (27),
+`tests/test_e2e_mission.py` (2 — full mission incl. crash/restart recovery on an
+in-process authorized target).

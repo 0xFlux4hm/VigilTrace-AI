@@ -40,6 +40,8 @@ agent (.opencode/agents/orchestrator.md) ──stdio MCP── aobh.tools.server
 | `aobh/veteran/` | the veteran playbook: surface prioritization + 14 feature-type entries |
 | `aobh/rev/` | Layer 15: active reverse engineering — JS mining, source-map recovery, budgeted API probes, app model (`skills/rev_method.md`) |
 | `aobh/rag/` | ingest, chunk, embed, retrieve, dedup + the bundled corpus |
+| `aobh/orchestrator/agents.py` | Layer 16: the 10-agent mission pipeline — structured handoffs (`handoffs.jsonl`), acceptance-criteria evaluation (completion is evaluated, not declared), adaptive returns with a stagnation guard, event-resume for parked tasks, restart recovery (`pipeline_*` tools) |
+| `aobh/identity/` | Layer 17: Account & Identity Agent — official Gmail API over OAuth 2.0 (gmail.modify), multi-mailbox manager (encrypted tokens), pre-approved-platform policy registry (default-deny), the UNREGISTERED→…→ACTIVE account lifecycle, email verification processing, session liveness, identity handoffs (`identity_*` tools); NO CAPTCHA/anti-bot circumvention, no duplicate accounts |
 | `aobh/atap/` | encrypted vault (scrypt+HMAC-CTR), registrar/verifier, session leases, mailcatch |
 | `aobh/waf/`, `aobh/recaptcha/` | WAF fingerprint/probe/transform/bypass; CAPTCHA detection + sanctioned strategies only |
 | `extension/` | the Burp extension (build.py = verified path; pom.xml for Maven users) |

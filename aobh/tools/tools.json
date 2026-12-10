@@ -1,7 +1,7 @@
 {
  "meta": {
   "name": "aobh-tools",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "protocol": "MCP-style tool definitions (JSON Schema inputSchema per tool). Burp tools proxy to the Burp extension bridge; mission_*/rag_*/atap_*/waf_*/captcha_* tools run local engines agent-side, with all target-facing HTTP flowing through the bridge. The shipped rag/server.py serves all six groups. See IMPLEMENTATION.md. Layer 12 (aobh.tamper) adds parameter tampering with change observation; Layer 11 gates (sequence_next, closure_check) and the OOB ledger (oob_register/oob_poll over Collaborator) ride the mission store. Layer 13 (aobh.daemon) runs unattended campaign cycles — kill switch, fresh-scope preflight, budget caps, crash recovery, morning reports; Layer 14 (aobh.novelty) keeps the 45-class matrix accounting, scans anomalies into hypothesis hints and runs the evidence-gated hypothesis board; aobh.veteran scores a surface into a 10-year-operator hit-list. Layer 15 (aobh.rev) actively reverse engineers the selected target: pulls in-scope JS/source maps through the bridge, mines endpoints/params/secrets/role gates, recovers source maps, runs a budgeted API probe battery and builds the app model (rev_model.json). See docs/IMPLEMENTATION.md.",
   "response_envelope": "Every tool returns {\"ok\": true, \"data\": ...} or {\"ok\": false, \"error\": \"...\", \"hint\": \"...\"}. Responses are JSON.",
   "rag": {
@@ -98,8 +98,17 @@
    ],
    "optional_policy": "Bridge OPTIONAL (operator directive): prefer it when up for proxy-recorded evidence; when down, agent-owned tools are sanctioned AFTER agent_transport_check and MUST be logged via agent_transport_log. Scope/budget/pause law unchanged on every transport."
   },
-  "surface": 74,
+  "surface": 85,
   "groups": {
+   "agents": {
+    "count": 4,
+    "tools": [
+     "pipeline_next",
+     "pipeline_advance",
+     "pipeline_status",
+     "pipeline_recover"
+    ]
+   },
    "atap": {
     "count": 8,
     "tools": [
@@ -148,6 +157,18 @@
      "daemon_status",
      "daemon_start",
      "daemon_stop"
+    ]
+   },
+   "identity": {
+    "count": 7,
+    "tools": [
+     "identity_policy",
+     "identity_mailbox_connect",
+     "identity_mailbox_list",
+     "identity_mail_read",
+     "identity_account_request",
+     "identity_account_status",
+     "identity_handoff"
     ]
    },
    "mission_control": {
@@ -216,6 +237,13 @@
      "param_discover"
     ]
    },
+   "transport": {
+    "count": 2,
+    "tools": [
+     "agent_transport_check",
+     "agent_transport_log"
+    ]
+   },
    "veteran": {
     "count": 2,
     "tools": [
@@ -231,13 +259,6 @@
      "waf_adapt",
      "waf_test_bypass"
     ]
-   },
-   "transport": {
-    "count": 2,
-    "tools": [
-     "agent_transport_check",
-     "agent_transport_log"
-    ]
    }
   },
   "folding": {
@@ -247,7 +268,8 @@
    "get_scanner_issues": "dropped from the bridge surface; scanner issues stay visible in Burp's UI",
    "send_to_organizer": "dropped from the bridge surface; Organizer stays a manual Burp step"
   },
-  "groups_count": 13
+  "groups_count": 15,
+  "layer17": "Layer 16 (aobh.orchestrator.agents): the 10-agent mission pipeline — structured handoffs (handoffs.jsonl), acceptance-criteria evaluation (completion is evaluated, not declared), adaptive returns with a stagnation guard, event-resume for parked tasks, restart recovery. Layer 17 (aobh.identity): the Account & Identity Agent — official Gmail API over OAuth 2.0 (gmail.modify), multi-mailbox manager (encrypted tokens), pre-approved-platform policy registry (default-deny), the UNREGISTERED->...->ACTIVE account lifecycle in an encrypted registry, email verification processing, session liveness with REAUTH_REQUIRED handling, and identity handoffs into the pipeline transcript. NO CAPTCHA/anti-bot circumvention; no duplicate accounts; no limit evasion."
  },
  "tools": [
   {
@@ -3587,6 +3609,400 @@
      "note": "H-002 banner capture via agent browser"
     }
    }
+  },
+  {
+   "name": "pipeline_next",
+   "group": "agents",
+   "description": "Agent pipeline scheduler: assign the next ready queue task to its owning pipeline agent (Mission Controller -> Recon -> Analysis -> Hypothesis -> Prioritization -> Planning -> Execution -> Validation -> Reporting -> Review), record the stage handoff, and return the agent brief with the task's acceptance criteria and playbook.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "task_id": {
+      "type": "string",
+      "description": "Pin one task; empty = schedule by priority."
+     },
+     "claim": {
+      "type": "boolean",
+      "default": true
+     },
+     "limit": {
+      "type": "integer",
+      "default": 1,
+      "maximum": 10
+     }
+    }
+   },
+   "example": {
+    "name": "pipeline_next",
+    "arguments": {}
+   },
+   "returns": "assignments[] {task, agent, acceptance_criteria, playbook}."
+  },
+  {
+   "name": "pipeline_advance",
+   "group": "agents",
+   "description": "Complete the current agent's stage on a task and record the structured handoff to the next stage — or route work BACK to an earlier agent (verdict=rejected, adaptive return). Completion is evaluated, not declared: unmet acceptance criteria park the task at 'reviewing'. A ping-pong investigation trips the stagnation guard (task BLOCKED with a notification) instead of looping forever.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "task_id": {
+      "type": "string"
+     },
+     "verdict": {
+      "type": "string",
+      "enum": [
+       "pass",
+       "rejected"
+      ],
+      "default": "pass"
+     },
+     "result": {
+      "type": "object",
+      "description": "Stage result merged into the task record."
+     },
+     "evidence_refs": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "note": {
+      "type": "string"
+     },
+     "return_to": {
+      "type": "string",
+      "description": "Explicit return target agent id."
+     }
+    },
+    "required": [
+     "task_id"
+    ]
+   },
+   "example": {
+    "name": "pipeline_advance",
+    "arguments": {
+     "task_id": "T-007",
+     "verdict": "pass",
+     "result": {
+      "outcome": "PASS"
+     },
+     "evidence_refs": [
+      "a-11"
+     ]
+    }
+   },
+   "returns": "from/to agents, direction, status (done | reviewing | returned | blocked)."
+  },
+  {
+   "name": "pipeline_status",
+   "group": "agents",
+   "description": "Agent-by-agent workload (assigned/running/done/parked), the tasks held at REVIEWING with their missing acceptance evidence, the tasks parked WAITING_FOR_EXTERNAL_EVENT, and the handoff transcript tail.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {}
+   },
+   "example": {
+    "name": "pipeline_status",
+    "arguments": {}
+   },
+   "returns": "agents{}, reviewing[], waiting_external[], handoff_tail[]."
+  },
+  {
+   "name": "pipeline_recover",
+   "group": "agents",
+   "description": "Restart/crash recovery for the agent layer: requeue stale running tasks within attempt bounds, resolve expired external waits, surface REVIEWING tasks for evaluation, and report the handoff transcript length. Idempotent — run after every restart; nothing unfinished is silently discarded.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {}
+   },
+   "example": {
+    "name": "pipeline_recover",
+    "arguments": {}
+   },
+   "returns": "recovered[], waiting[], reviewing[], handoffs_total."
+  },
+  {
+   "name": "identity_policy",
+   "group": "identity",
+   "description": "Platform Policy Registry: approve a platform for automated account work (operator action, requires an authorization_reference), list the pre-approved platforms, or check one. Default-deny: a platform absent from the registry is BLOCKED for registration — no probing, no signup attempts.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "action": {
+      "type": "string",
+      "enum": [
+       "approve",
+       "list",
+       "check"
+      ],
+      "default": "list"
+     },
+     "platform": {
+      "type": "string",
+      "description": "approve/check: the platform base URL or host."
+     },
+     "rules": {
+      "type": "object",
+      "description": "approve: {allow_registration, allow_auto_verify, captcha_expected, phone_required, max_accounts, notes}."
+     },
+     "authorization_reference": {
+      "type": "string",
+      "description": "approve: required — where the pre-approval is written down."
+     }
+    }
+   },
+   "example": {
+    "name": "identity_policy",
+    "arguments": {
+     "action": "approve",
+     "platform": "https://app.example.com",
+     "authorization_reference": "operator memo 2026-12-01: staging app pre-approved for test identities"
+    }
+   },
+   "returns": "policy entry / platform list / check verdict."
+  },
+  {
+   "name": "identity_mailbox_connect",
+   "group": "identity",
+   "description": "Connect one Gmail identity via the OFFICIAL Google OAuth 2.0 flow (gmail.modify scope): exchange an auth code or reuse a refresh token, validate the grant with a real profile() call, and store the tokens encrypted (identity_store.json, AES-256-GCM). Output is redacted — tokens never leave the vault.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "gmail_label": {
+      "type": "string",
+      "description": "Local label for the identity, e.g. 'researcher-a'."
+     },
+     "client_id": {
+      "type": "string",
+      "description": "Google Cloud OAuth client id."
+     },
+     "client_secret": {
+      "type": "string",
+      "description": "Google Cloud OAuth client secret."
+     },
+     "auth_code": {
+      "type": "string",
+      "description": "First connect: the authorization code from identity_auth_url."
+     },
+     "refresh_token": {
+      "type": "string",
+      "description": "Reconnect: the stored refresh token (no auth code needed)."
+     }
+    },
+    "required": [
+     "gmail_label",
+     "client_id",
+     "client_secret"
+    ]
+   },
+   "example": {
+    "name": "identity_mailbox_connect",
+    "arguments": {
+     "gmail_label": "researcher-a",
+     "client_id": "...apps.googleusercontent.com",
+     "client_secret": "...",
+     "auth_code": "..."
+    }
+   },
+   "returns": "redacted mailbox record (label, email, status)."
+  },
+  {
+   "name": "identity_mailbox_list",
+   "group": "identity",
+   "description": "List connected Gmail identities (redacted) with per-mailbox health: OK | REAUTH_REQUIRED (grant revoked/expired — reconnect) | ERROR (transient — retry, do not reconnect on 5xx).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "health": {
+      "type": "boolean",
+      "default": false
+     }
+    }
+   },
+   "example": {
+    "name": "identity_mailbox_list",
+    "arguments": {
+     "health": true
+    }
+   },
+   "returns": "mailboxes[] + count (+health when requested)."
+  },
+  {
+   "name": "identity_mail_read",
+   "group": "identity",
+   "description": "Read a connected Gmail mailbox through the official API: list messages matching a query and return parsed forms (subject, from, date, extracted links and verification codes). Marked read on scan when requested. No tokens in output.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "gmail_label": {
+      "type": "string"
+     },
+     "query": {
+      "type": "string",
+      "description": "Gmail search query, e.g. 'from:(example.com) newer_than:1d'."
+     },
+     "max_results": {
+      "type": "integer",
+      "default": 10,
+      "maximum": 50
+     },
+     "full": {
+      "type": "boolean",
+      "default": true,
+      "description": "false = ids only (cheap listing)."
+     }
+    },
+    "required": [
+     "gmail_label"
+    ]
+   },
+   "example": {
+    "name": "identity_mail_read",
+    "arguments": {
+     "gmail_label": "researcher-a",
+     "query": "newer_than:1d"
+    }
+   },
+   "returns": "messages[] (parsed) or ids."
+  },
+  {
+   "name": "identity_account_request",
+   "group": "identity",
+   "description": "The Account & Identity Agent's autonomous workflow for one platform: policy gate (default-deny) -> registry reuse check (EXISTING beats registration; no duplicate accounts) -> platform cap -> select Gmail identity -> register with a generated username + plus-alias through the scoped bridge -> monitor the inbox for verification mail -> complete ordinary verification where the policy permits -> record state -> structured handoff. CAPTCHA/anti-bot/phone gates park the account BLOCKED for human assistance — NO circumvention, ever.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "platform": {
+      "type": "string",
+      "description": "Pre-approved platform base URL."
+     },
+     "mission_id": {
+      "type": "string",
+      "description": "Mission the account serves (identity-to-mission mapping)."
+     },
+     "purpose": {
+      "type": "string",
+      "description": "Why the mission needs this identity (audit trail)."
+     },
+     "gmail_label": {
+      "type": "string",
+      "description": "Explicit identity; empty = auto-select."
+     },
+     "username": {
+      "type": "string",
+      "description": "Override the generated username."
+     },
+     "signup_endpoint": {
+      "type": "string",
+      "description": "Default {platform}/signup."
+     },
+     "content_type": {
+      "type": "string",
+      "enum": [
+       "form",
+       "json"
+      ],
+      "default": "form"
+     },
+     "fields": {
+      "type": "object",
+      "description": "Extra signup form fields."
+     },
+     "verify_wait_seconds": {
+      "type": "integer",
+      "default": 0,
+      "description": "0 = single scan; >0 = polite retry window."
+     },
+     "requesting_agent": {
+      "type": "string",
+      "default": "execution",
+      "description": "Pipeline agent that receives the handoff."
+     },
+     "mission_task_id": {
+      "type": "string",
+      "description": "Queue task the handoff binds to."
+     }
+    },
+    "required": [
+     "platform",
+     "mission_id"
+    ]
+   },
+   "example": {
+    "name": "identity_account_request",
+    "arguments": {
+     "platform": "https://app.example.com",
+     "mission_id": "M-20261210-A1B2",
+     "purpose": "role-B canary for differential testing"
+    }
+   },
+   "returns": "redacted account + lifecycle_state + handoff record (+verification when attempted)."
+  },
+  {
+   "name": "identity_account_status",
+   "group": "identity",
+   "description": "Account Registry views: one account by id, or filter by platform/mission_id/gmail_label; full lifecycle status with the audit trail tail. Redacted — credentials stay in the vault.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "account_id": {
+      "type": "string"
+     },
+     "platform": {
+      "type": "string"
+     },
+     "mission_id": {
+      "type": "string"
+     },
+     "gmail_label": {
+      "type": "string"
+     },
+     "include_audit": {
+      "type": "boolean",
+      "default": false
+     }
+    }
+   },
+   "example": {
+    "name": "identity_account_status",
+    "arguments": {
+     "platform": "app.example.com",
+     "include_audit": true
+    }
+   },
+   "returns": "accounts[] (redacted) + counts_by_status (+audit_tail)."
+  },
+  {
+   "name": "identity_handoff",
+   "group": "identity",
+   "description": "Structured identity-to-agent handoff: emit the account reference (platform, identity, lifecycle state, session availability) into the pipeline's handoffs.jsonl transcript for the requesting agent, and return the payload. include_session=true additionally returns ready-to-use session headers when material exists.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "account_id": {
+      "type": "string"
+     },
+     "to_agent": {
+      "type": "string",
+      "default": "execution"
+     },
+     "include_session": {
+      "type": "boolean",
+      "default": false
+     }
+    },
+    "required": [
+     "account_id"
+    ]
+   },
+   "example": {
+    "name": "identity_handoff",
+    "arguments": {
+     "account_id": "IDN-01",
+     "to_agent": "validation"
+    }
+   },
+   "returns": "handoff record + payload (+session headers when available)."
   }
  ]
 }

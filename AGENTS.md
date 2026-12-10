@@ -54,6 +54,20 @@ budgets and the tamper matrix are engine-side state machines, not model judgment
    the daily cycle budget; the `DAEMON_STOP` kill switch wins over everything. The
    daemon grants no approvals — Tier-3 gates reroute inside the session, never halt it.
 
+5. **Pipeline law (Layer 16).** Work moves through the named-agent pipeline
+   (`pipeline_next` assigns, `pipeline_advance` hands off); every stage change is a
+   recorded handoff. Completion is EVALUATED, not declared — a `done` with unmet
+   acceptance criteria parks at `reviewing` until the evidence exists. Failed
+   validation returns work to an earlier stage; the stagnation guard BLOCKS a
+   ping-pong investigation instead of looping it. Parked (`waiting_external`) tasks
+   resume on their event — nothing unfinished is ever silently discarded.
+6. **Identity law (Layer 17).** Accounts are provisioned only through the
+   Account & Identity Agent: platforms must be PRE-APPROVED in the policy registry
+   (default-deny), the registry is checked before any registration (EXISTING beats
+   registering — no duplicate accounts, no platform-limit evasion), Gmail access is
+   the official OAuth 2.0 API only, and CAPTCHA/anti-bot/phone gates mark the
+   account BLOCKED for human assistance — NO circumvention, ever.
+
 ## Mandatory sequences + gates (engine-enforced)
 
 - **S0–S5 mission:** bootstrap → recon → triage → testing → validation → report.

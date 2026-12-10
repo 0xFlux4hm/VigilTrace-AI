@@ -1,8 +1,17 @@
-# AOBH tool surface (72 tools)
+# AOBH tool surface (85 tools)
 
-Generated from `aobh/tools/tools.json` v1.0.0 — the source of truth.
+Generated from `aobh/tools/tools.json` v1.1.0 — the source of truth.
 all registered groups; every tool keeps the JSON Schema of the proven implementation it wraps.
 Folded tools are listed at the bottom.
+
+## agents (4)
+
+| Tool | Summary | Required args |
+|---|---|---|
+| `pipeline_next` | Agent pipeline scheduler: assign the next ready queue task to its owning pipeline agent (Mission Controller -> Recon -> Analysis -> Hypothesis -> Pri… | — |
+| `pipeline_advance` | Complete the current agent's stage on a task and record the structured handoff to the next stage — or route work BACK to an earlier agent (verdict=re… | task_id |
+| `pipeline_status` | Agent-by-agent workload (assigned/running/done/parked), the tasks held at REVIEWING with their missing acceptance evidence, the tasks parked WAITING_… | — |
+| `pipeline_recover` | Restart/crash recovery for the agent layer: requeue stale running tasks within attempt bounds, resolve expired external waits, surface REVIEWING task… | — |
 
 ## atap (8)
 
@@ -53,6 +62,18 @@ Folded tools are listed at the bottom.
 | `daemon_status` | Layer 13 readout: daemon pid liveness, kill-switch state, the priority-ordered queue, per-campaign cycles/state/last_result, today's budget spend and… | — |
 | `daemon_start` | Start the detached unattended loop (python3 -m aobh. | — |
 | `daemon_stop` | Stop unattended operations: writes the DAEMON_STOP kill switch (checked before every cycle) and SIGTERMs the running daemon. | — |
+
+## identity (7)
+
+| Tool | Summary | Required args |
+|---|---|---|
+| `identity_policy` | Platform Policy Registry: approve a platform for automated account work (operator action, requires an authorization_reference), list the pre-approved… | — |
+| `identity_mailbox_connect` | Connect one Gmail identity via the OFFICIAL Google OAuth 2. | gmail_label, client_id, client_secret |
+| `identity_mailbox_list` | List connected Gmail identities (redacted) with per-mailbox health: OK | REAUTH_REQUIRED (grant revoked/expired — reconnect) | ERROR (transient — ret… | — |
+| `identity_mail_read` | Read a connected Gmail mailbox through the official API: list messages matching a query and return parsed forms (subject, from, date, extracted links… | gmail_label |
+| `identity_account_request` | The Account & Identity Agent's autonomous workflow for one platform: policy gate (default-deny) -> registry reuse check (EXISTING beats registration;… | platform, mission_id |
+| `identity_account_status` | Account Registry views: one account by id, or filter by platform/mission_id/gmail_label; full lifecycle status with the audit trail tail. | — |
+| `identity_handoff` | Structured identity-to-agent handoff: emit the account reference (platform, identity, lifecycle state, session availability) into the pipeline's hand… | account_id |
 
 ## mission_control (16)
 
@@ -119,6 +140,13 @@ Folded tools are listed at the bottom.
 | `param_tamper_run` | Layer 12 tamper loop: capture a baseline, then walk the ladder for one param ONE VARIABLE PER PROBE (send via bridge, diff each response, classify th… | note |
 | `res_diff` | Normalized field-level diff of two responses (baseline vs tampered or any pair): volatile fields stripped, lists sorted, per-field added/removed/chan… | source_a, source_b |
 | `param_discover` | Hidden-parameter mining on a request: probes a candidate wordlist (debug, verbose, admin, internal, . | note |
+
+## transport (2)
+
+| Tool | Summary | Required args |
+|---|---|---|
+| `agent_transport_check` | Authorizes ONE agent-owned send BEFORE it happens (the bridge is optional, never a choke point): when Burp is down — or the task requires an agent-ow… | url |
+| `agent_transport_log` | Records an agent-owned send AFTER it happens and bumps requests_sent, so agent transports and bridge sends share one honest budget ledger. | url |
 
 ## veteran (2)
 

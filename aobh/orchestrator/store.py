@@ -204,6 +204,7 @@ class MissionStore:
     def add_task(self, task: dict) -> dict:
         with self._lock("tasks"):
             items = self._read("tasks", fresh=True)
+            mission = self._read("mission") or {}
             task = {
                 "id": self._next_id(items, "T"), "type": task.get("type", "generic"),
                 "title": task["title"], "priority": int(task.get("priority", 2)),
@@ -214,6 +215,16 @@ class MissionStore:
                 "evidence_refs": list(task.get("evidence_refs", [])),
                 "attempts": int(task.get("attempts", 0)), "max_attempts": int(task.get("max_attempts", 3)),
                 "error": task.get("error"), "created_at": _now(), "updated_at": _now(),
+                # --- Layer 16 lifecycle fields (Part 2 of the autonomy work order) ---
+                "mission_id": mission.get("mission_id", ""),      # task -> mission binding
+                "assigned_agent": task.get("assigned_agent", ""),  # owning pipeline agent
+                "acceptance_criteria": list(task.get("acceptance_criteria", [])),
+                "handoff": task.get("handoff"),                     # last handoff record id
+                "wait_reason": task.get("wait_reason", ""),
+                "external_ref": task.get("external_ref", ""),       # event type that resumes a wait
+                "retry_after": task.get("retry_after", ""),         # ISO time a "retrying" task releases
+                "return_count": int(task.get("return_count", 0)),   # adaptive returns (stagnation guard)
+                "completion_result": task.get("completion_result", None),
             }
             items.append(task)
             self._write("tasks", items)

@@ -1,4 +1,4 @@
-"""registry.py — name→handler map for the 72-tool surface.
+"""registry.py — name→handler map for the tool surface (85 tools across 15 groups).
 
 ``dispatch(name, arguments)`` is the single choke point the MCP server, the
 CLI and the tests all go through:
@@ -173,6 +173,7 @@ def local_handlers() -> dict[str, Callable[[dict], dict]]:
         from aobh.veteran import tools as veteran_tools
         from aobh.rev import tools as rev_tools
         from aobh.transport.agent_transport import register as register_agent_transport
+        from aobh.identity import tools as identity_tools
 
         cfg = get_config()
         handlers: dict[str, Callable[[dict], dict]] = {}
@@ -188,6 +189,13 @@ def local_handlers() -> dict[str, Callable[[dict], dict]]:
         handlers.update(veteran_tools.register(str(cfg.engagement_dir)))
         handlers.update(rev_tools.register(str(cfg.engagement_dir)))
         handlers.update(register_agent_transport(str(cfg.engagement_dir)))
+        handlers.update(identity_tools.register())
+        # Layer 16: the named-agent pipeline gets its own MissionCore over the
+        # same engagement dir (all state is file-backed, so the two instances
+        # stay equivalent) — manifest group "agents", separate from mission_control
+        from aobh.orchestrator.agents import register_pipeline_handlers
+        from aobh.orchestrator.engine import MissionCore
+        handlers.update(register_pipeline_handlers(MissionCore(cfg.engagement_dir)))
         _local = handlers
     return _local
 
@@ -208,7 +216,7 @@ def dispatch(name: str, arguments: dict | None) -> dict:
             break
     if tool is None:
         return {"ok": False, "error": "unknown_tool",
-                "hint": f"No tool named {name!r}; the 72-tool surface lives in aobh/tools/tools.json."}
+                "hint": f"No tool named {name!r}; the tool surface lives in aobh/tools/tools.json."}
     if tool["group"] == "burp_bridge":
         args = dict(arguments or {})
         gate = _privileged_bridge_gate(name, args)
