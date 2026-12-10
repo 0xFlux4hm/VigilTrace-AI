@@ -556,3 +556,21 @@ def test_identity_auth_url_tool_envelope(eng, monkeypatch):
     assert "identity_mailbox_connect" in r["data"]["next"]
     r2 = run_tool("identity_auth_url", {})
     assert r2["ok"] is False and "required argument" in r2["error"]
+
+
+def test_load_client_secrets_json(tmp_path):
+    import json
+    from aobh.identity.gmail_client import GoogleApiError, load_client_secrets
+    p = tmp_path / "client_secret_test.apps.googleusercontent.com.json"
+    p.write_text(json.dumps({"web": {"client_id": "cid-web",
+                                     "client_secret": "sec"}}))
+    assert load_client_secrets(str(p)) == ("cid-web", "sec")
+    p.write_text(json.dumps({"installed": {"client_id": "cid-inst",
+                                           "client_secret": "sec2"}}))
+    assert load_client_secrets(str(p)) == ("cid-inst", "sec2")
+    p.write_text(json.dumps({"something_else": {}}))
+    with pytest.raises(GoogleApiError):
+        load_client_secrets(str(p))
+    p.write_text("{not json")
+    with pytest.raises(GoogleApiError):
+        load_client_secrets(str(p))

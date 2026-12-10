@@ -26,8 +26,8 @@ def main() -> int:
     rows = data["mailboxes"]
     if not rows:
         print("no mailboxes connected yet - run:")
-        print("  python scripts/gmail_connect.py --label main \\")
-        print("      --client-id PASTE_CLIENT_ID --client-secret PASTE_SECRET")
+        print("  python scripts/gmail_connect.py --label main --secrets-json")
+        print("      /path/to/client_secret_XXXX.apps.googleusercontent.com.json")
         return 0
     print(f"{len(rows)} mailbox(es) in {d}/identity_store.json:")
     for r in rows:

@@ -36,6 +36,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+from pathlib import Path
 from typing import Callable
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -75,6 +76,26 @@ def default_transport(method: str, url: str, headers: dict,
 
 def _b64url_decode(s: str) -> bytes:
     return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+def load_client_secrets(path: str) -> tuple[str, str]:
+    """Read a Google Cloud 'client_secret_*.json' download (the file Console
+    gives you on credential creation; 'web' or 'installed' format) and return
+    (client_id, client_secret) — so connecting is one command, no copy-paste.
+    Raises GoogleApiError if the file is unreadable or not a client-secrets
+    JSON."""
+    try:
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    except Exception as e:
+        raise GoogleApiError(f"cannot read client secrets file {path!r}", str(e)) from e
+    for kind in ("web", "installed"):
+        section = doc.get(kind)
+        if isinstance(section, dict):
+            cid, csec = section.get("client_id", ""), section.get("client_secret", "")
+            if cid and csec:
+                return cid, csec
+    raise GoogleApiError("not a Google client-secrets JSON (missing 'web'/'installed' section)",
+                         f"top-level keys: {list(doc.keys())}")
 
 
 def build_auth_url(client_id: str, redirect_uri: str = DEFAULT_REDIRECT_URI,

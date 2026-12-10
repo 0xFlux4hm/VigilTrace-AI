@@ -2,6 +2,14 @@
 """gmail_connect.py — connect a Gmail identity in one command (human-assisted
 consent; everything else automatic, tokens stored encrypted).
 
+Easiest: point it at the client_secret_*.json you downloaded from Google Cloud
+Console (it contains both the client id and the secret — no copy-paste):
+
+    python3 scripts/gmail_connect.py --label main \
+        --secrets-json /path/to/client_secret_XXXX.apps.googleusercontent.com.json
+
+Or paste the values directly:
+
     python3 scripts/gmail_connect.py --label researcher-a \
         --client-id 1234-abc.apps.googleusercontent.com \
         --client-secret GOCSPX-...
@@ -31,7 +39,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from aobh.identity.gmail_client import (DEFAULT_REDIRECT_URI, GmailOAuthClient,
-                                        LoopbackCodeReceiver)
+                                        LoopbackCodeReceiver, load_client_secrets)
 from aobh.identity.mailbox_manager import MailboxManager
 
 
@@ -40,9 +48,12 @@ def main() -> int:
         description="Connect a Gmail identity via the official OAuth 2.0 loopback flow.")
     ap.add_argument("--label", required=True,
                     help="local identity label, e.g. researcher-a")
-    ap.add_argument("--client-id", required=True,
+    ap.add_argument("--secrets-json", default="",
+                    help="path to the client_secret_*.json downloaded from Google Cloud "
+                         "Console (replaces --client-id/--client-secret)")
+    ap.add_argument("--client-id", default="",
                     help="Google Cloud OAuth client id (...apps.googleusercontent.com)")
-    ap.add_argument("--client-secret", required=True,
+    ap.add_argument("--client-secret", default="",
                     help="Google Cloud OAuth client secret (stored encrypted, never printed)")
     ap.add_argument("--redirect-uri", default=DEFAULT_REDIRECT_URI,
                     help="must match an Authorized redirect URI on the OAuth client")
@@ -51,6 +62,19 @@ def main() -> int:
     ap.add_argument("--timeout", type=int, default=300,
                     help="seconds to wait for the consent redirect (default 300)")
     args = ap.parse_args()
+
+    if args.secrets_json:
+        try:
+            args.client_id, args.client_secret = load_client_secrets(args.secrets_json)
+        except Exception as e:
+            print(f"FAILED: {getattr(e, 'error', e)}", file=sys.stderr)
+            if getattr(e, "hint", ""):
+                print(f"hint: {e.hint}", file=sys.stderr)
+            return 1
+    if not (args.client_id and args.client_secret):
+        ap.error("give --secrets-json <client_secret_*.json> (easiest) "
+                 "or both --client-id and --client-secret")
+        return 1
 
     mgr = MailboxManager(args.engagement_dir)
     oauth = GmailOAuthClient(args.client_id, args.client_secret,
