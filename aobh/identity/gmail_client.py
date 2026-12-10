@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
 """gmail_client.py — official Gmail API access over OAuth 2.0 (stdlib only).
 
-Two classes:
+Classes:
 
-  GmailOAuthClient — the OAuth 2.0 authorization-code flow against Google's
+  GmailOAuthClient   — the OAuth 2.0 authorization-code flow against Google's
   official endpoints (accounts.google.com / oauth2.googleapis.com), with
-  refresh-token persistence handled by the caller's token sink. Scopes:
+  refresh-token persistence handled by the caller's token sink. Scope:
   gmail.modify (read + mark-read; the least scope that covers verification
-  processing).
+  processing). Redirect: loopback (DEFAULT_REDIRECT_URI) — the out-of-band
+  redirect is deprecated for new Google Cloud clients.
 
-  GmailClient     — gmail/v1 REST calls (profile, messages.list, messages.get,
-  messages.modify) on top of an authorized token set.
+  LoopbackCodeReceiver — binds a loopback port, catches Google's consent
+  redirect and returns the authorization code (scripts/gmail_connect.py drives
+  this for the one-command human connect flow).
+
+  GmailClient        — gmail/v1 REST calls (profile, messages.list,
+  messages.get, messages.modify) on top of an authorized token set.
 
 Design constraints:
   * stdlib only (urllib) — the whole engine is stdlib-only; google-api-python-client
@@ -27,6 +32,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -37,6 +43,12 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 GMAIL_API = "https://gmail.googleapis.com/gmail/v1/users/me"
 
 SCOPE_GMAIL_MODIFY = "https://www.googleapis.com/auth/gmail.modify"
+
+# Google DEPRECATED the out-of-band redirect (urn:ietf:wg:oauth:2.0:oob) for new
+# OAuth clients — new clients MUST use a loopback redirect. This default matches
+# LoopbackCodeReceiver below and scripts/gmail_connect.py, and must equal one of
+# the "Authorized redirect URIs" registered on the Google Cloud OAuth client.
+DEFAULT_REDIRECT_URI = "http://127.0.0.1:8989/"
 
 # transport(method, url, headers, body_bytes) -> (status:int, body_bytes)
 Transport = Callable[[str, str, dict, bytes | None], tuple[int, bytes]]
@@ -65,23 +77,31 @@ def _b64url_decode(s: str) -> bytes:
     return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
 
 
+def build_auth_url(client_id: str, redirect_uri: str = DEFAULT_REDIRECT_URI,
+                   state: str = "vigiltrace") -> tuple[str, str]:
+    """The consent-screen URL (offline access -> refresh token, gmail.modify
+    scope). The client SECRET is not needed to BUILD the URL — only to exchange
+    the code afterwards. Returns (auth_url, redirect_uri)."""
+    q = urllib.parse.urlencode({
+        "client_id": client_id, "redirect_uri": redirect_uri,
+        "response_type": "code", "scope": SCOPE_GMAIL_MODIFY,
+        "access_type": "offline", "prompt": "consent", "state": state,
+    })
+    return f"{AUTH_URL}?{q}", redirect_uri
+
+
 class GmailOAuthClient:
     """OAuth 2.0 client for one Gmail identity (Google-authorized apps only)."""
 
     def __init__(self, client_id: str, client_secret: str,
-                 redirect_uri: str = "urn:ietf:wg:oauth:2.0:oob",
+                 redirect_uri: str = DEFAULT_REDIRECT_URI,
                  transport: Transport | None = None):
         self.client_id, self.client_secret = client_id, client_secret
         self.redirect_uri = redirect_uri
         self.transport = transport or default_transport
 
     def auth_url(self, state: str = "vigiltrace") -> str:
-        q = urllib.parse.urlencode({
-            "client_id": self.client_id, "redirect_uri": self.redirect_uri,
-            "response_type": "code", "scope": SCOPE_GMAIL_MODIFY,
-            "access_type": "offline", "prompt": "consent", "state": state,
-        })
-        return f"{AUTH_URL}?{q}"
+        return build_auth_url(self.client_id, self.redirect_uri, state)[0]
 
     def _token_request(self, form: dict) -> dict:
         body = urllib.parse.urlencode(form).encode()
@@ -107,6 +127,90 @@ class GmailOAuthClient:
         return self._token_request({
             "refresh_token": refresh_token, "client_id": self.client_id,
             "client_secret": self.client_secret, "grant_type": "refresh_token"})
+
+
+class LoopbackCodeReceiver:
+    """Catches Google's OAuth redirect on a loopback port and extracts the
+    authorization code — the sanctioned replacement for the deprecated
+    out-of-band flow, and the only flow new Google Cloud clients allow.
+
+    Usage:
+        receiver = LoopbackCodeReceiver(port=8989).start()
+        print(GmailOAuthClient(client_id, client_secret,
+                               redirect_uri=receiver.redirect_uri).auth_url())
+        code = receiver.wait(timeout=300)   # browser consent -> Google redirects here
+        receiver.stop()
+
+    The redirect URI must match one registered on the OAuth client in Google
+    Cloud Console ("Authorized redirect URIs"), or Google refuses the redirect.
+    """
+
+    def __init__(self, host: str = "127.0.0.1", port: int = 8989):
+        self.host, self.port = host, port
+        self.redirect_uri = f"http://{host}:{port}/"
+        self._srv = None
+        self._thread = None
+        self._result: tuple[str, str] = ("", "")   # (code, error)
+
+    @classmethod
+    def from_redirect_uri(cls, uri: str) -> "LoopbackCodeReceiver":
+        """Build a receiver from a redirect URI (http://127.0.0.1:8989/ form)."""
+        p = urllib.parse.urlsplit(uri or DEFAULT_REDIRECT_URI)
+        return cls(host=p.hostname or "127.0.0.1", port=p.port or 8989)
+
+    def start(self) -> "LoopbackCodeReceiver":
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        outer = self
+
+        class _Handler(BaseHTTPRequestHandler):
+            def log_message(self, *a):     # keep the console clean
+                pass
+
+            def do_GET(self):
+                q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                if "code" in q:
+                    outer._result = (q["code"][0], "")
+                    body = (b"<h2>VigilTrace-AI</h2><p>Authorization received - "
+                            b"you can close this tab and return to the terminal.</p>")
+                else:
+                    outer._result = ("", q.get("error", ["consent_denied"])[0])
+                    body = (b"<h2>VigilTrace-AI</h2><p>Authorization FAILED - "
+                            b"check the terminal.</p>")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        self._srv = HTTPServer((self.host, self.port), _Handler)
+        if self.port == 0:                 # ephemeral port chosen by the OS
+            self.redirect_uri = f"http://{self.host}:{self._srv.server_address[1]}/"
+        self._thread = threading.Thread(target=self._srv.serve_forever, daemon=True)
+        self._thread.start()
+        return self
+
+    def wait(self, timeout: int = 300) -> str:
+        """Block until the redirect arrives (or timeout). Returns the code;
+        raises GoogleApiError on a consent error or timeout."""
+        deadline = time.time() + timeout
+        while time.time() < deadline and not (self._result[0] or self._result[1]):
+            time.sleep(0.1)
+        self.stop()
+        code, err = self._result
+        if err:
+            raise GoogleApiError(f"oauth consent failed: {err}",
+                                 "the consent screen was denied or Google returned an error")
+        if not code:
+            raise GoogleApiError("oauth consent timed out",
+                                 f"no redirect arrived on {self.redirect_uri} within {timeout}s")
+        return code
+
+    def stop(self) -> None:
+        if self._srv:
+            self._srv.shutdown()
+            self._srv = None
+            self._thread = None
 
 
 class GmailClient:

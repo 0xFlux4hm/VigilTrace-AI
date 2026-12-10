@@ -98,7 +98,7 @@
    ],
    "optional_policy": "Bridge OPTIONAL (operator directive): prefer it when up for proxy-recorded evidence; when down, agent-owned tools are sanctioned AFTER agent_transport_check and MUST be logged via agent_transport_log. Scope/budget/pause law unchanged on every transport."
   },
-  "surface": 85,
+  "surface": 86,
   "groups": {
    "agents": {
     "count": 4,
@@ -160,7 +160,7 @@
     ]
    },
    "identity": {
-    "count": 7,
+    "count": 8,
     "tools": [
      "identity_policy",
      "identity_mailbox_connect",
@@ -168,7 +168,8 @@
      "identity_mail_read",
      "identity_account_request",
      "identity_account_status",
-     "identity_handoff"
+     "identity_handoff",
+     "identity_auth_url"
     ]
    },
    "mission_control": {
@@ -3782,11 +3783,15 @@
      },
      "auth_code": {
       "type": "string",
-      "description": "First connect: the authorization code from identity_auth_url."
+      "description": "First connect: the ?code= from Google's redirect after identity_auth_url (loopback flow)."
      },
      "refresh_token": {
       "type": "string",
       "description": "Reconnect: the stored refresh token (no auth code needed)."
+     },
+     "redirect_uri": {
+      "type": "string",
+      "description": "Must MATCH the auth request's redirect (default http://127.0.0.1:8989/) — Google answers redirect_uri_mismatch otherwise."
      }
     },
     "required": [
@@ -4003,6 +4008,39 @@
     }
    },
    "returns": "handoff record + payload (+session headers when available)."
+  },
+  {
+   "name": "identity_auth_url",
+   "group": "identity",
+   "description": "Step 1 of connecting a Gmail identity: generate the official Google OAuth 2.0 consent URL (accounts.google.com, gmail.modify scope, offline access -> refresh token, loopback redirect). Pure generator — no network call, no secret needed. Open the URL in a browser, complete the consent screen, and Google redirects to the loopback port with ?code=...; pass that code to identity_mailbox_connect as auth_code — or run scripts/gmail_connect.py, which does the whole dance in one command.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "client_id": {
+      "type": "string",
+      "description": "Google Cloud OAuth client id (....apps.googleusercontent.com)."
+     },
+     "redirect_uri": {
+      "type": "string",
+      "description": "Default http://127.0.0.1:8989/ — MUST match an Authorized redirect URI registered on the OAuth client."
+     },
+     "state": {
+      "type": "string",
+      "description": "Opaque state echoed back by Google (CSRF check); defaults to vt-<label>."
+     }
+    },
+    "required": [
+     "client_id"
+    ]
+   },
+   "example": {
+    "name": "identity_auth_url",
+    "arguments": {
+     "client_id": "1234-abc.apps.googleusercontent.com",
+     "state": "vt-researcher-a"
+    }
+   },
+   "returns": "auth_url + redirect_uri + next-step hint."
   }
  ]
 }

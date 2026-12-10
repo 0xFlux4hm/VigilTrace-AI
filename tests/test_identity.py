@@ -499,3 +499,60 @@ def test_lifecycle_states_match_the_work_order():
     assert LIFECYCLE == ["UNREGISTERED", "REGISTRATION_PENDING", "REGISTERED",
                          "VERIFICATION_PENDING", "VERIFIED", "ACTIVE"]
     assert set(SIDE_STATES) == {"EXISTING", "BLOCKED", "EXPIRED", "FAILED", "REAUTH_REQUIRED"}
+
+
+# ---------------------------------------------------------------------------
+# the connect flow: identity_auth_url + loopback receiver + redirect passthrough
+# ---------------------------------------------------------------------------
+
+def test_auth_url_shape():
+    import urllib.parse as up
+    from aobh.identity.gmail_client import DEFAULT_REDIRECT_URI, build_auth_url
+    url, redirect = build_auth_url("cid-test.apps.googleusercontent.com", state="vt-x")
+    assert url.startswith("https://accounts.google.com/o/oauth2/v2/auth?")
+    assert "client_id=cid-test.apps.googleusercontent.com" in url
+    assert "gmail.modify" in url                       # least-privilege scope
+    assert "access_type=offline" in url                # offline access -> refresh token
+    assert "response_type=code" in url
+    assert up.unquote(url).count(DEFAULT_REDIRECT_URI) == 1
+    assert redirect == DEFAULT_REDIRECT_URI
+
+
+def test_loopback_receiver_catches_the_consent_redirect():
+    import urllib.request
+    from aobh.identity.gmail_client import LoopbackCodeReceiver
+    rec = LoopbackCodeReceiver(port=0).start()          # port 0 -> ephemeral
+    with urllib.request.urlopen(rec.redirect_uri + "?code=good-code&state=vt-x",
+                                timeout=5) as r:
+        assert b"Authorization received" in r.read()    # the page Google redirects to
+    assert rec.wait(timeout=5) == "good-code"           # wait() stops the receiver
+
+
+def test_loopback_receiver_surfaces_consent_errors():
+    import urllib.request
+    from aobh.identity.gmail_client import GoogleApiError, LoopbackCodeReceiver
+    rec = LoopbackCodeReceiver(port=0).start()
+    urllib.request.urlopen(rec.redirect_uri + "?error=access_denied", timeout=5).read()
+    with pytest.raises(GoogleApiError) as e:
+        rec.wait(timeout=5)
+    assert "access_denied" in e.value.error
+
+
+def test_connect_carries_the_redirect_uri(eng):
+    t = FakeGmailTransport()
+    mgr = MailboxManager(eng)
+    mgr.connect("researcher-a", "cid", "csecret", auth_code="good-code",
+                redirect_uri="http://127.0.0.1:8989/", transport=t)
+    rec = mgr._load()["mailboxes"]["researcher-a"]
+    assert rec["redirect_uri"] == "http://127.0.0.1:8989/"   # stored for reconnects
+
+
+def test_identity_auth_url_tool_envelope(eng, monkeypatch):
+    monkeypatch.setenv("IDENTITY_ENGAGEMENT_DIR", str(eng))
+    r = run_tool("identity_auth_url", {"client_id": "cid.apps.googleusercontent.com",
+                                       "state": "vt-researcher-a"})
+    assert r["ok"] and "accounts.google.com" in r["data"]["auth_url"]
+    assert r["data"]["redirect_uri"].startswith("http://127.0.0.1:")
+    assert "identity_mailbox_connect" in r["data"]["next"]
+    r2 = run_tool("identity_auth_url", {})
+    assert r2["ok"] is False and "required argument" in r2["error"]

@@ -1,4 +1,4 @@
-# AOBH tool surface (85 tools)
+# AOBH tool surface (86 tools)
 
 Generated from `aobh/tools/tools.json` v1.1.0 — the source of truth.
 all registered groups; every tool keeps the JSON Schema of the proven implementation it wraps.
@@ -63,7 +63,7 @@ Folded tools are listed at the bottom.
 | `daemon_start` | Start the detached unattended loop (python3 -m aobh. | — |
 | `daemon_stop` | Stop unattended operations: writes the DAEMON_STOP kill switch (checked before every cycle) and SIGTERMs the running daemon. | — |
 
-## identity (7)
+## identity (8)
 
 | Tool | Summary | Required args |
 |---|---|---|
@@ -74,6 +74,7 @@ Folded tools are listed at the bottom.
 | `identity_account_request` | The Account & Identity Agent's autonomous workflow for one platform: policy gate (default-deny) -> registry reuse check (EXISTING beats registration;… | platform, mission_id |
 | `identity_account_status` | Account Registry views: one account by id, or filter by platform/mission_id/gmail_label; full lifecycle status with the audit trail tail. | — |
 | `identity_handoff` | Structured identity-to-agent handoff: emit the account reference (platform, identity, lifecycle state, session availability) into the pipeline's hand… | account_id |
+| `identity_auth_url` | Step 1 of connecting a Gmail identity: generate the official Google OAuth 2. | client_id |
 
 ## mission_control (16)
 

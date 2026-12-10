@@ -27,11 +27,9 @@ NEW_GROUPS = {"agents": AGENTS_TOOLS, "identity": IDENTITY_TOOLS}
 def main() -> int:
     doc = json.loads(MANIFEST.read_text(encoding="utf-8"))
     existing = {t["name"] for t in doc["tools"]}
-    added = 0
+    added = refreshed = 0
     for group, tools in NEW_GROUPS.items():
         for t in tools:
-            if t["name"] in existing:
-                continue  # idempotent re-run
             entry = {"name": t["name"], "group": group,
                      "description": t["description"],
                      "inputSchema": t["inputSchema"]}
@@ -39,6 +37,16 @@ def main() -> int:
                 entry["example"] = t["example"]
             if t.get("returns"):
                 entry["returns"] = t["returns"]
+            if t["name"] in existing:
+                # managed group: refresh the entry from the engine schema (the
+                # single source of truth) so the manifest stays in lockstep
+                # with the code when a schema grows (e.g. redirect_uri)
+                for i, e in enumerate(doc["tools"]):
+                    if e["name"] == t["name"]:
+                        doc["tools"][i] = entry
+                        break
+                refreshed += 1
+                continue
             doc["tools"].append(entry)
             existing.add(t["name"])
             added += 1
@@ -67,7 +75,7 @@ def main() -> int:
         "CAPTCHA/anti-bot circumvention; no duplicate accounts; no limit evasion.")
     MANIFEST.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n",
                         encoding="utf-8")
-    print(f"added {added} tools; surface={doc['meta']['surface']} "
+    print(f"added {added}, refreshed {refreshed}; surface={doc['meta']['surface']} "
           f"groups={doc['meta']['groups_count']}")
     print({g: v["count"] for g, v in doc["meta"]["groups"].items()})
     return 0

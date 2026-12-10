@@ -21,7 +21,8 @@ import time
 from pathlib import Path
 
 from aobh.atap.vault import Vault, VaultError
-from aobh.identity.gmail_client import (GmailClient, GmailOAuthClient, GoogleApiError)
+from aobh.identity.gmail_client import (DEFAULT_REDIRECT_URI, GmailClient,
+                                        GmailOAuthClient, GoogleApiError)
 
 
 class MailboxError(Exception):
@@ -85,7 +86,7 @@ class MailboxManager:
 
     def connect(self, gmail_label: str, client_id: str, client_secret: str,
                 auth_code: str = "", refresh_token: str = "",
-                transport=None) -> dict:
+                transport=None, redirect_uri: str = "") -> dict:
         transport = transport or self._transport
         label = (gmail_label or "").strip().lower()
         if not (label and client_id and client_secret):
@@ -94,9 +95,14 @@ class MailboxManager:
                                "(authorized app); never share the client secret outside the vault.")
         if not (auth_code or refresh_token):
             raise MailboxError("one of auth_code or refresh_token is required",
-                               "Exchange the auth code once (identity_mailbox_connect), then only "
-                               "refresh tokens are needed for reconnects.")
-        oauth = GmailOAuthClient(client_id, client_secret, transport=transport)
+                               "Generate the consent URL (identity_auth_url or "
+                               "scripts/gmail_connect.py), complete it in a browser, and pass "
+                               "the ?code= from Google's loopback redirect as auth_code.")
+        # the token exchange REQUIRES the same redirect_uri the auth request used
+        # (Google answers redirect_uri_mismatch otherwise)
+        oauth = GmailOAuthClient(client_id, client_secret,
+                                 redirect_uri=redirect_uri or DEFAULT_REDIRECT_URI,
+                                 transport=transport)
         try:
             if auth_code:
                 tokens = oauth.exchange_code(auth_code)
@@ -117,6 +123,7 @@ class MailboxManager:
             "email": profile.get("emailAddress", ""),
             "client_id": client_id,
             "client_secret": client_secret,
+            "redirect_uri": oauth.redirect_uri,
             "refresh_token": tokens.get("refresh_token") or existing.get("refresh_token", ""),
             "access_token": tokens.get("access_token", ""),
             "expires_at": tokens.get("expires_at", 0),

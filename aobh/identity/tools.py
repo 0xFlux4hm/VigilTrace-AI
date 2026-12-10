@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tools.py — the 7 identity_* tool handlers (registry group "identity").
+"""tools.py — the 8 identity_* tool handlers (registry group "identity").
 
 Same contract as the ATAP tools: handler(args: dict) -> {ok, data} envelope;
 errors map to {ok: false, error, hint}; required args validated against the
@@ -7,6 +7,7 @@ schemas here, which register() cross-checks against the shipped manifest
 (aobh/tools/tools.json, group "identity") exactly like the ATAP drift check.
 
 Tool surface (work order Part 4 components -> registry handlers):
+  identity_auth_url         consent-URL generator (step 1 of the OAuth loopback flow)
   identity_policy           Platform Policy Registry (approve/list/check)
   identity_mailbox_connect  Gmail OAuth Client (official API; vault-backed)
   identity_mailbox_list     Multi-Mailbox Manager (redacted view + health)
@@ -23,13 +24,35 @@ from pathlib import Path
 from typing import Callable
 
 from aobh.identity.account_registry import IdentityAccountStore, RegistryError
-from aobh.identity.gmail_client import GoogleApiError
+from aobh.identity.gmail_client import (DEFAULT_REDIRECT_URI, GoogleApiError,
+                                        build_auth_url)
 from aobh.identity.mailbox_manager import MailboxError, MailboxManager
 from aobh.identity.policy import PolicyError, PlatformPolicyRegistry
 from aobh.identity.registration import RegistrationAgent, RegistrationError
 from aobh.identity.sessions import SessionError
 
 IDENTITY_TOOLS = [
+    {
+        "name": "identity_auth_url",
+        "description": "Step 1 of connecting a Gmail identity: generate the official Google "
+                       "OAuth 2.0 consent URL (accounts.google.com, gmail.modify scope, offline "
+                       "access -> refresh token, loopback redirect). Pure generator — no network "
+                       "call, no secret needed. Open the URL in a browser, complete the consent "
+                       "screen, and Google redirects to the loopback port with ?code=...; pass "
+                       "that code to identity_mailbox_connect as auth_code — or run "
+                       "scripts/gmail_connect.py, which does the whole dance in one command.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "client_id": {"type": "string", "description": "Google Cloud OAuth client id (....apps.googleusercontent.com)."},
+                "redirect_uri": {"type": "string", "description": "Default http://127.0.0.1:8989/ — MUST match an Authorized redirect URI registered on the OAuth client."},
+                "state": {"type": "string", "description": "Opaque state echoed back by Google (CSRF check); defaults to vt-<label>."}
+            },
+            "required": ["client_id"]
+        },
+        "example": {"name": "identity_auth_url", "arguments": {"client_id": "1234-abc.apps.googleusercontent.com", "state": "vt-researcher-a"}},
+        "returns": "auth_url + redirect_uri + next-step hint."
+    },
     {
         "name": "identity_policy",
         "description": "Platform Policy Registry: approve a platform for automated "
@@ -62,8 +85,9 @@ IDENTITY_TOOLS = [
                 "gmail_label": {"type": "string", "description": "Local label for the identity, e.g. 'researcher-a'."},
                 "client_id": {"type": "string", "description": "Google Cloud OAuth client id."},
                 "client_secret": {"type": "string", "description": "Google Cloud OAuth client secret."},
-                "auth_code": {"type": "string", "description": "First connect: the authorization code from identity_auth_url."},
-                "refresh_token": {"type": "string", "description": "Reconnect: the stored refresh token (no auth code needed)."}
+                "auth_code": {"type": "string", "description": "First connect: the ?code= from Google's redirect after identity_auth_url (loopback flow)."},
+                "refresh_token": {"type": "string", "description": "Reconnect: the stored refresh token (no auth code needed)."},
+                "redirect_uri": {"type": "string", "description": "Must MATCH the auth request's redirect (default http://127.0.0.1:8989/) — Google answers redirect_uri_mismatch otherwise."}
             },
             "required": ["gmail_label", "client_id", "client_secret"]
         },
@@ -238,12 +262,23 @@ def run_tool(name: str, args: dict) -> dict:
             if action == "check":
                 return {"ok": True, "data": pol.check(args.get("platform", ""))}
             return {"ok": True, "data": pol.list()}
+        if name == "identity_auth_url":
+            url, redirect = build_auth_url(
+                args.get("client_id", ""),
+                redirect_uri=args.get("redirect_uri", "") or DEFAULT_REDIRECT_URI,
+                state=args.get("state", f"vt-{args.get('gmail_label', '') or 'identity'}"))
+            return {"ok": True, "data": {"auth_url": url, "redirect_uri": redirect,
+                    "next": "open auth_url in a browser, complete the consent screen — "
+                            "Google redirects to redirect_uri with ?code=...; pass that code to "
+                            "identity_mailbox_connect as auth_code, or run "
+                            "scripts/gmail_connect.py for the one-command flow"}}
         if name == "identity_mailbox_connect":
             mgr = MailboxManager(_engagement_dir())
             rec = mgr.connect(args.get("gmail_label", ""), args.get("client_id", ""),
                               args.get("client_secret", ""),
                               auth_code=args.get("auth_code", ""),
-                              refresh_token=args.get("refresh_token", ""))
+                              refresh_token=args.get("refresh_token", ""),
+                              redirect_uri=args.get("redirect_uri", ""))
             return {"ok": True, "data": rec}
         if name == "identity_mailbox_list":
             mgr = MailboxManager(_engagement_dir())
